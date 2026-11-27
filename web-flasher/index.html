@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The One SG Drive Flasher</title>
+<meta name="description" content="Install the The One SG Drive firmware from your browser - no software needed.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --bg: #f4f5f2;
+    --card: #ffffff;
+    --text: #1b1d1a;
+    --muted: #5d6359;
+    --line: #dde0d8;
+    --accent: #1f9d3a;
+    --accent-text: #ffffff;
+    --warn-bg: #fff6d6;
+    --warn-line: #e8cf6a;
+    --code-bg: #eef0ea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d0f0c;
+      --card: #171a16;
+      --text: #eef1ea;
+      --muted: #9aa294;
+      --line: #2a2f27;
+      --accent: #4aff4a;
+      --accent-text: #0b1a0b;
+      --warn-bg: #2a2410;
+      --warn-line: #6b5a1c;
+      --code-bg: #20241e;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0d0f0c; --card: #171a16; --text: #eef1ea; --muted: #9aa294; --line: #2a2f27;
+    --accent: #4aff4a; --accent-text: #0b1a0b; --warn-bg: #2a2410; --warn-line: #6b5a1c; --code-bg: #20241e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 28px; }
+  .bar { height: 3px; border-radius: 2px; margin: 0 0 28px;
+         background: linear-gradient(90deg, transparent, var(--accent), transparent); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  ol.steps li { counter-increment: step; position: relative; padding: 0 0 18px 44px; }
+  ol.steps li:last-child { padding-bottom: 0; }
+  ol.steps li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: 0;
+    width: 28px; height: 28px; border-radius: 50%;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 14px;
+    background: var(--accent); color: var(--accent-text);
+  }
+  ol.steps b { display: block; }
+  img.port { display: block; width: 100%; max-width: 520px; height: auto; margin: 12px 0 4px; }
+  .boards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  @media (max-width: 560px) { .boards { grid-template-columns: 1fr; } }
+  .board {
+    display: block; cursor: pointer; padding: 14px 16px; border-radius: 12px;
+    border: 2px solid var(--line); background: var(--bg);
+  }
+  .board input { position: absolute; opacity: 0; pointer-events: none; }
+  .board b { display: block; font-size: 16px; }
+  .board span { display: block; color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .board:has(input:checked) { border-color: var(--accent); }
+  .board:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Board-specific parts: hidden until that board is chosen; shown with their normal display */
+  body [data-board] { display: none; }
+  body[data-selected="v2"] [data-board~="v2"], body[data-selected="v1"] [data-board~="v1"],
+  body:not([data-selected]) [data-board~="none"] { display: revert; }
+  body[data-selected] .install[data-board] { display: flex; }
+  .pick-first { color: var(--muted); }
+  .install { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+  .install button {
+    font: inherit; font-weight: 700; font-size: 18px;
+    padding: 14px 28px; border: 0; border-radius: 999px; cursor: pointer;
+    background: var(--accent); color: var(--accent-text);
+  }
+  .install button:hover { filter: brightness(1.08); }
+  .version { color: var(--muted); font-size: 14px; }
+  .note {
+    background: var(--warn-bg); border: 1px solid var(--warn-line);
+    border-radius: 10px; padding: 12px 14px; margin-top: 16px; font-size: 15px;
+  }
+  details { border-top: 1px solid var(--line); padding: 12px 0; }
+  details:first-of-type { border-top: 0; padding-top: 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 8px 0 0; color: var(--muted); }
+  code { background: var(--code-bg); padding: 1px 6px; border-radius: 5px; font-size: 0.92em; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 28px; }
+  a { color: var(--accent); }
+  @media (prefers-color-scheme: light) { a { color: #17772c; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>The One SG Drive</h1>
+  <p class="lede">Install the controller firmware from your browser. Nothing to download or install.</p>
+  <div class="bar"></div>
+
+  <section class="card">
+    <ol class="steps">
+      <li><b>Which controller do you have?</b>
+        <div class="boards" role="radiogroup" aria-label="Controller board">
+          <label class="board"><input type="radio" name="board" value="v2">
+            <b>The One (SG PCB V2)</b>
+            <span>Printed housing with the display, a knob and the START button side by side. Two USB-C ports.</span>
+          </label>
+          <label class="board"><input type="radio" name="board" value="v1">
+            <b>Original SG98 remote (SG PCB V1)</b>
+            <span>The first controller: screw terminals for 24 V and the RS485 cable, and one USB-C port.</span>
+          </label>
+        </div>
+      </li>
+      <li><b>Use Chrome or Edge on a computer</b>Windows, macOS or Linux. (Safari, Firefox and phones can't talk to USB devices.)</li>
+      <li><b>Connect the controller to your computer</b>
+        <span data-board="none" class="pick-first">Choose your controller above first.</span>
+        <span data-board="v2">Use a USB-C data cable in the port on the long side, right under the display. (The other USB-C port, at the end, is the cable to the grinder's drive - not for the computer.)
+          <img class="port" src="usb-port.svg" alt="Front view of the controller: plug the USB-C cable into the long side, right under the display" width="600" height="250"></span>
+        <span data-board="v1">Use a USB-C data cable in the controller's USB-C port (it has only one).</span>
+      </li>
+      <li><b>Click Install and pick the board</b>Your browser shows a list of devices. Choose the one called <code>USB JTAG/serial debug unit</code> (Windows may show <code>USB Serial Device (COMx)</code>) and click <i>Connect</i>.</li>
+      <li><b>Confirm and wait about a minute</b>Don't unplug while it's installing. The board restarts by itself when it's done.<span data-board="v2"> A brand-new board runs its self-test first.</span></li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <p data-board="none" class="pick-first">Choose your controller in step 1 to continue.</p>
+    <div class="install" data-board="v1 v2">
+      <esp-web-install-button id="installer">
+        <button slot="activate">Install firmware</button>
+        <span slot="unsupported"><b>This browser can't flash boards.</b> Please open this page in Chrome or Edge on a computer.</span>
+        <span slot="not-allowed"><b>Flashing needs a secure connection.</b> Open this page over https:// (or on localhost).</span>
+      </esp-web-install-button>
+      <span class="version" id="version"></span>
+    </div>
+    <div class="note" data-board="v1 v2">
+      <b>Updating a board you already use?</b> Compare the settings version below with
+      <i>Menu &gt; About</i> on your board. If it is the same, your settings, calibration and saved
+      scale are kept. If it is different, this firmware stores settings differently and resets them
+      to defaults on its first start - note anything you want to set again first.<br>
+      For a brand-new board (or to start completely fresh) tick <i>Erase device</i> when asked.
+      <div class="version" id="settings" style="margin-top:6px"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Board not in the list?</h2>
+    <details>
+      <summary>Try another cable or port</summary>
+      <p>Many USB-C cables only charge. Use a cable you know transfers data, and plug straight into the computer rather than through a hub.</p>
+    </details>
+    <details>
+      <summary>Start the board in download mode</summary>
+      <p>Rarely needed, and only possible with the housing open: the two small buttons on the circuit board, <b>BOOT</b> (on the V1: <b>GPIO0</b>) and <b>EN</b>. Unplug the board, hold <b>BOOT</b>, plug the cable in, then release <b>BOOT</b>. Click Install again. After flashing, press <b>EN</b> (reset) or replug the board.</p>
+    </details>
+    <details>
+      <summary>Connected, but installing fails</summary>
+      <p>Close other programs that may be using the board's port (a serial monitor, PlatformIO, another browser tab), then try again. If it keeps failing, use download mode (above).</p>
+    </details>
+  </section>
+
+  <footer>
+    <a href="https://github.com/isPointless/The-One-SG-Drive/blob/main/MANUAL.md">User manual</a> ·
+    <a href="https://github.com/isPointless/The-One-SG-Drive">Source code</a> (open source, GPL-3.0)<br>
+    This page uses <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>; the firmware is only sent from this page to your board.
+  </footer>
+</main>
+<script>
+  // One firmware per board: the choice picks manifest-<board>.json (made by tools/web_flasher.py)
+  const installer = document.getElementById("installer");
+
+  function selectBoard(board) {
+    document.body.dataset.selected = board;
+    const manifest = "manifest-" + board + ".json";
+    installer.setAttribute("manifest", manifest);
+    installer.manifest = manifest;
+    document.getElementById("version").textContent = "";
+    document.getElementById("settings").textContent = "";
+    fetch(manifest, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((m) => {
+        document.getElementById("version").textContent = "Firmware " + m.version;
+        if(m.settings_version) {
+          document.getElementById("settings").textContent = "Settings version of this firmware: v" + m.settings_version;
+        }
+      })
+      .catch(() => {});
+    try { localStorage.setItem("board", board); } catch (e) {}
+  }
+
+  document.querySelectorAll('input[name="board"]').forEach((input) => {
+    input.addEventListener("change", () => selectBoard(input.value));
+  });
+
+  // Remember the last choice on this computer (convenience only)
+  let saved = null;
+  try { saved = localStorage.getItem("board"); } catch (e) {}
+  const savedInput = saved && document.querySelector('input[name="board"][value="' + saved + '"]');
+  if(savedInput) {
+    savedInput.checked = true;
+    selectBoard(saved);
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+# Release: push a tag like v1.0.0 ->
+#   1. build the firmware for each board (SG PCB V2 and V1)
+#   2. publish the browser flasher (web-flasher/) on GitHub Pages
+#   3. attach the firmware files to a GitHub release for the tag
+# One-time setup in the repo: Settings -> Pages -> Source: "GitHub Actions".
+# Can also be started by hand (Actions tab -> Run workflow): then only the flasher is published.
+name: Release firmware and flasher
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write    # create the release
+  pages: write       # publish the flasher
+  id-token: write    # required by deploy-pages
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build and package the firmware
+        run: python3 tools/web_flasher.py
+
+      - name: Release files
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          mkdir release
+          cp .pio/build/sg-drive-v2/firmware.factory.bin "release/the-one-sg-drive-${GITHUB_REF_NAME}-pcb-v2-full.bin"
+          cp .pio/build/sg-drive-v1/firmware.factory.bin "release/the-one-sg-drive-${GITHUB_REF_NAME}-pcb-v1-full.bin"
+          (cd web-flasher && zip -r "../release/the-one-sg-drive-${GITHUB_REF_NAME}-flasher-files.zip" manifest-*.json firmware)
+
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          body: |
+            Install or update from the browser: https://ispointless.github.io/The-One-SG-Drive/
+
+            - `…-pcb-v2-full.bin` / `…-pcb-v1-full.bin`: complete image per board for address 0x0
+              (erases settings - for new boards / esptool users). V2 = The One, V1 = original SG98 remote.
+            - `…-flasher-files.zip`: the separate parts + manifests used by the browser flasher (keeps settings)
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-flasher
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

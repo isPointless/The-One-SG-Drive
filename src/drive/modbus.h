@@ -1,0 +1,59 @@
+// Modbus RTU over RS485 (master side).
+//
+// Same API as the original comm.h so the drive backends read the same:
+//  - writeSingleRegister / writeMultipleRegisters / readRegister send a request (non-blocking)
+//  - receive() is polled; it returns the register address once a valid reply is in
+//  - writeConfirm / writeMultipleConfirm / readReturn are the blocking variants
+//
+// The bus is reply-driven (standard Modbus RTU master behaviour), not timed:
+//  - one request at a time; a new request is refused while a reply is still expected
+//  - a reply is complete as soon as all its expected bytes are in, or - for exception and
+//    damaged frames - after 3.5 characters of silence on the line
+//  - the next request may start once the line has been quiet for the inter-frame gap
+//    (at least 3.5 characters, the Modbus minimum, or the drive's minGapMs if larger)
+//  - no reply within responseTimeoutMs after the request ends: the transaction is dropped
+//  - stray bytes while idle (a late reply) keep the line "busy", so we never talk over them
+//
+// Each drive brings its own BusProfile (baud, framing, timing).
+#pragma once
+#include <Arduino.h>
+
+#define SLAVE_ID 0x01
+#define FUNC_READ_HOLDING_REGISTERS 0x03
+#define FUNC_WRITE_SINGLE_REGISTER 0x06
+#define FUNC_WRITE_MULTIPLE_REGISTERS 0x10
+#define MODBUS_EXCEPTION 0x603F   // returned by receive() for an exception (error) frame
+
+struct BusProfile {
+    uint32_t baud;
+    uint32_t serialConfig;       // SERIAL_8N1, SERIAL_8N2, ...
+    uint16_t responseTimeoutMs;  // no reply this long after the request ended = no reply
+    uint16_t minGapMs;           // quiet line before the next request (never below 3.5 chars)
+    uint16_t idleIntervalMs;     // telemetry poll interval while not running
+    uint16_t activeIntervalMs;   // telemetry poll interval while running (0 = as fast as the bus allows)
+};
+
+void modbus_init(const BusProfile& profile);
+void modbus_end();          // UART off, DE held low (receive); used before deep sleep
+const BusProfile& modbus_profile();
+bool modbus_busy();         // a request is out and its reply (or timeout) is still pending
+void modbus_wait_idle();    // block until the current transaction has finished; its reply is discarded
+
+bool writeSingleRegister(uint16_t reg_addr, uint16_t value);
+bool writeMultipleRegisters(uint16_t reg_addr_start, uint16_t reg_count,
+                            uint16_t data1, uint16_t data2 = 0, uint16_t data3 = 0, uint16_t data4 = 0);
+bool readRegister(uint16_t reg_addr, uint16_t reg_count);
+int16_t receive();
+
+bool writeConfirm(uint16_t reg_addr, uint16_t value);
+bool writeMultipleConfirm(uint16_t reg_addr_start, uint16_t reg_count,
+                          uint16_t data1, uint16_t data2 = 0, uint16_t data3 = 0, uint16_t data4 = 0);
+int16_t readReturn(uint16_t reg_addr, uint16_t reg_count); // 0xFFFF (-1) on failure
+
+uint16_t modbus_crc16(const uint8_t* buf, int length);
+
+extern uint16_t lastRead[];        // register values of the last reply
+extern uint8_t lastRequestType;    // 0 = write single, 100+n = read n registers, 200+n = write n registers
+extern uint16_t lastRegAddr;
+extern uint16_t errorCode;         // exception code of the last error frame
+extern int16_t commCounter;        // requests sent minus replies received
