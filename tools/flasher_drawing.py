@@ -3,9 +3,9 @@
 into the ESP port, for the browser flasher page.
 
 The outline, display window, encoder hole and button hole are the real front face of the 123 mm
-housing (SG-PCB-V2 repo: 3D/assembly_in_place/..., PCB coordinates), so positions match the CAD. On top: a 20 mm
+housing (SG-PCB-V2 repo: V2/housing/assembly_in_place/..., PCB coordinates), so positions match the CAD. On top: a 20 mm
 knob over the encoder, the screen with a hint of the UI, and a USB-C plug + arrow at the ESP
-USB-C port (bottom long side, x = USB_ESP.xc in 3D/cad/sg64_parts.py).
+USB-C port (bottom long side, x = USB_ESP.xc in V2/housing/cad/sg64_parts.py).
 
     python3 tools/flasher_drawing.py
 """
@@ -18,8 +18,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 # The hardware lives in its own repo, cloned next to this one (../SG-PCB-V2)
 HW = ROOT.parent / "SG-PCB-V2"
-STL = HW / "3D/assembly_in_place/housing_123mm_elbow-fitted-first/front_123mm_elbow-fitted-first.stl"
-CAD = HW / "3D/cad/sg64_parts.py"
+STL = HW / "V2/housing/assembly_in_place/housing_123mm_elbow-fitted-first/front_123mm_elbow-fitted-first.stl"
+CAD = HW / "V2/housing/cad/sg64_parts.py"
 OUT = ROOT / "web-flasher/usb-port.svg"
 
 KNOB_D = 20.0          # knob drawn over the encoder (mm)

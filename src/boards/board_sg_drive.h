@@ -1,5 +1,5 @@
 // SG64/SG98 drive PCB ("The One")
-// Source: SG-PCB-V2 repo, PCB/64 final/Schematic_SG64-98_2026-11-04.pdf (U3 = ESP32-S3-MINI-1-N8)
+// Source: SG-PCB-V2 repo, V2/pcb/SG-PCB-V2_schematic.pdf (U3 = ESP32-S3-MINI-1-N8)
 #pragma once
 
 #define BOARD_NAME "SG64/98 Drive"

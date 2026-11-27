@@ -1,5 +1,5 @@
 // SG98 remote control PCB V1 (REV0A, "LL RS485 Grind Controller")
-// Source: SG-PCB-V2 repo, PCB/V1 REV0A/Schematic_SG98_*.pdf (U18 = ESP32-S3-WROOM-1-N8)
+// Source: SG-PCB-V2 repo, V1/pcb/SG-PCB-V1_schematic.pdf (U18 = ESP32-S3-WROOM-1-N8)
 // Pinout as used by the original V1 firmware (LingLong-SG98-Remote-control).
 #pragma once
 
