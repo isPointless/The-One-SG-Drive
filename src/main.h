@@ -55,6 +55,7 @@ enum Menu4Items {     // Advanced
     SETMIN,
     SETMOTORTORQUE,
     SETMOTORRAMP,     // only shown for drives that support it (JMC)
+    SETMOTORACCEL,    // spin-up / stop ramp, 1..5 (4 = drive stock), only shown for drives that support it (RT)
     SETMOTORDIR,      // 0 = normal, 1 = reversed (sign of every speed command, not a drive register)
     SETDRIVETYPE,
     RESET,

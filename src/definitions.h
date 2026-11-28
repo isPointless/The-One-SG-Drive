@@ -76,6 +76,12 @@
 #define default_motor_torque 100
 #define default_led_brightness BRIGHTNESS_LEVELS   // full
 #define default_motor_ramp 1
+// RT: spin-up / stop ramp (P05.21 / P05.22, torque mode acceleration / deceleration time constant, ms).
+// Level 4 = the drive's stock values; every level lower doubles both times (slower), level 5 halves them.
+#define default_rt_accel 4
+#define RT_ACCEL_LEVELS 5
+#define RT_ACCEL_STOCK_MS 100      // P05.21 as read from an SG98 RT drive after power-up (= manual factory value)
+#define RT_DECEL_STOCK_MS 100      // P05.22, same
 #define default_motor_direction 0  // 0 = normal, 1 = reversed
 #define default_drive_type BOARD_DEFAULT_DRIVE   // per board header: 0 = TSE, 1 = JMC, 2 = RT
 
@@ -105,16 +111,18 @@
 // Grinding = filtered torque above idle + max(GRIND_K * noise, GRIND_PCT % of idle, GRIND_MIN %rated)
 // Empty    = filtered torque below idle + max(EMPTY_K * noise, EMPTY_PCT % of idle, EMPTY_MIN %rated)
 #define PURGE_FILTER_MS 150        // torque low-pass time constant
-#define PURGE_RPM_TOL_PCT 6        // rpm counts as settled within this % of the set rpm ...
+#define PURGE_RPM_TOL_PCT 6        // rpm counts as settled within this % of the set rpm (calibration, GbW) ...
 #define PURGE_RPM_TOL_MIN 40       // ... or this many rpm, whichever is larger
-#define PURGE_SETTLE_MS 300        // rpm must be settled this long before torque is judged
+#define PURGE_SPINUP_TOL_PCT 5     // run start / rpm change: once the rpm is within this % of the set rpm (or PURGE_RPM_TOL_MIN) ...
+#define PURGE_SPINUP_MS 1000       // ... torque is ignored for this long (spin-up torque lingers); rpm dips after that are ignored
 #define PURGE_GRIND_K 4.0f
-#define PURGE_GRIND_PCT 15
-#define PURGE_GRIND_MIN 2.0f       // % of rated torque
+#define PURGE_GRIND_PCT 30
+#define PURGE_GRIND_MIN 4.0f       // % of rated torque
 #define PURGE_GRIND_CONFIRM_MS 300 // above the grinding level this long = grinding
-#define PURGE_EMPTY_K 2.0f
-#define PURGE_EMPTY_PCT 7
-#define PURGE_EMPTY_MIN 1.0f       // % of rated torque
+#define PURGE_EMPTY_K 3.0f
+#define PURGE_EMPTY_PCT 20
+#define PURGE_EMPTY_MIN 3.0f       // % of rated torque
+// Wide on purpose: idle ~7-13 %, grinding 20-70 % (RT); a noisy drive must still count as empty
 #define PURGE_DRIFT_GAIN 0.3f      // share of a measured idle deviation taken over per run
 #define PURGE_DRIFT_MIN 0.5f       // idle correction limits (x calibrated idle)
 #define PURGE_DRIFT_MAX 1.5f

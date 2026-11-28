@@ -85,9 +85,11 @@ void startShot(bool resumed = false) {
     p.kPrior = pdata_gbw_k();
     p.mgPerRev = Menu3[GBW_SPEEDMOD].value / 10.0f;   // stored as g/rev x 10000
     p.torqueAllowed = pdata_calibration_valid();
+    // "Really grinding" = above the purge empty level (at sensitivity 5): same idea, same margins
     float noise = 0;
-    idle_torque_at(clamp_gbw_rpm(Menu3[GBW_RPM_SET].value), &noise);
-    p.minExcess = max(2.0f * noise, PURGE_EMPTY_MIN * drive_torque_units_per_percent());
+    const float idle = idle_torque_at(clamp_gbw_rpm(Menu3[GBW_RPM_SET].value), &noise);
+    p.minExcess = max(max(PURGE_EMPTY_K * noise, idle * PURGE_EMPTY_PCT / 100.0f),
+                      PURGE_EMPTY_MIN * drive_torque_units_per_percent());
     p.settleTolPct = PURGE_RPM_TOL_PCT;
     p.settleTolMin = PURGE_RPM_TOL_MIN;
     model.reset(startOfShot, p);

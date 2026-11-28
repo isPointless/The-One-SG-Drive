@@ -3,6 +3,8 @@
 //   201  P02.01 IN1 terminal logic: IN1 is the servo enable input, 1 = inverted = enabled without wiring
 //   503  P05.03 torque command (0.1 %)
 //   514  P05.14 / 515 P05.15 torque mode speed limit 1 / 2 (rpm)
+//   521  P05.21 / 522 P05.22 torque mode acceleration / deceleration time constant (ms), "Motor acceleration"
+//        (listed in the RS-EtherCAT manual V3.11, not in the RS485 manual V4.0; readable on the SG98 drive, stock 100/100)
 //   525  P05.25 torque mode communication start (0 = off, 1 = forward, 2 = reverse)
 //   1200 P12.00 save parameters to EEPROM (write 1)
 //   1300..1303 P13.00.. status, rpm, set rpm, torque
@@ -21,6 +23,8 @@ int16_t reg_515 = -1;   // reverse speed limit
 int16_t reg_525 = -1;   // jog 0 = off, 1 = forward, 2 = reverse
 int16_t pending_514 = 0;
 int16_t pending_515 = 0;
+int16_t accelLevel = -1;        // "Motor acceleration" level written to P05.21/22 (-1 = not yet)
+uint8_t accelFailures = 0;      // the drive keeps refusing P05.21/22: stop trying (until reconnect)
 
 unsigned long lastCommSend = 0;
 unsigned long lastCommReceived = 0;
@@ -29,6 +33,30 @@ int16_t motor_lastSetRPM = 0;
 
 void resetRegisterMirror() {
     reg_201 = reg_514 = reg_515 = reg_525 = -1;
+    accelLevel = -1;
+    accelFailures = 0;
+}
+
+// "Motor acceleration" level -> P05.21 / P05.22 (ms). 4 = stock, each level lower doubles, 5 halves.
+uint16_t accelTime(uint16_t stockMs, int16_t level) {
+    const int16_t normal = RT_ACCEL_LEVELS - 1;
+    if(level > normal) return max<uint16_t>(stockMs >> (level - normal), 1);
+    return stockMs << (normal - level);
+}
+
+// Blocking, one write and only when the level changed (RAM mirror, no bus traffic otherwise). Done while
+// stopped: after connect and when leaving the Advanced menu, so nothing is added between START and spinning.
+void applyAccel() {
+    const int16_t level = Menu4[SETMOTORACCEL].value;
+    if(level == accelLevel || accelFailures >= 3) return;
+    const uint16_t acc = accelTime(RT_ACCEL_STOCK_MS, level);
+    const uint16_t dec = accelTime(RT_DECEL_STOCK_MS, level);
+    if(writeMultipleConfirm(521, 2, acc, dec)) {
+        accelLevel = level;
+        DBG("RT acceleration level %d: P05.21=%u P05.22=%u ms\n", level, acc, dec);
+    } else if(++accelFailures >= 3) {
+        Serial.println("RT drive refuses P05.21/P05.22 (acceleration): left as it is");
+    }
 }
 
 bool sendWrite(uint16_t reg, int16_t value) {
@@ -62,6 +90,18 @@ void checkStoredRunState() {
     const int16_t limit1 = readReturn(514, 1);
     const bool armed = inLogic == 1 || commStart == 1 || commStart == 2;
     DBG("RT at connect: P02.01=%d P05.25=%d P05.14=%d\n", inLogic, commStart, limit1);
+#ifdef DEBUG
+    // Ramp related parameters as the drive has them (stock values only right after a drive power-up:
+    // a running controller has already written its "Motor acceleration" level). -1 = read failed.
+    static const struct { uint16_t reg; const char* name; } RAMP_PARAMS[] = {
+        {405, "P04.05 speed mode accel (ms)"}, {406, "P04.06 speed mode decel (ms)"},
+        {505, "P05.05 torque command ramp (0.1 %/s)"},
+        {521, "P05.21 torque mode accel (ms)"}, {522, "P05.22 torque mode decel (ms)"},
+        {523, "P05.23 torque mode hold time (ms)"}, {524, "P05.24 torque mode stop mode"},
+        {526, "P05.26 torque working mode"},
+    };
+    for(const auto& prm : RAMP_PARAMS) DBG("RT %s = %d\n", prm.name, readReturn(prm.reg, 1));
+#endif
     (void)limit1;
     if(!armed) return;
     const bool off = writeConfirm(525, 0) && writeConfirm(201, 0);
@@ -172,6 +212,9 @@ bool rtTick() {
     }
     newData = false;
 
+    // Ramp setting: right after connect / after leaving the Advanced menu (not while editing it)
+    if(setRPM == 0 && (state == IDLE || state == IDLE_GBW || state == MENU1)) applyAccel();
+
     // Comm interval
     if(setRPM == 0 && reg_201 != 0 && reg_514 != 0 && reg_515 != 0 && reg_525 != 0 && nextCommType > 0) nextCommType = 0;
     uint16_t interval = 0;   // writes: as soon as the bus is free (modbus paces the bus)
@@ -191,6 +234,7 @@ bool rtTick() {
 
     // >>>>>> ROTATION <<<<<<
     if(setRPM != 0) {
+        if(reg_201 != 1) applyAccel();   // fallback only (started before it was applied): normally a no-op
         const bool fwd = setRPM > 0;
         const int16_t torqueCmd = fwd ? torque : -torque;
         const int16_t fwdLimit = fwd ? setRPM : 0;
@@ -234,6 +278,7 @@ const DriveBackend DRIVE_BACKEND_RT = {
     10,     // 503 is in 0.1 %
     100,
     false,
+    true,   // spin-up / stop ramp via "Motor acceleration" (P05.21/22)
     rtInit, rtTick, rtOff, nullptr, nullptr,
     1,
     530,    // GbW start: SG98, 98 mm burrs: ~0.53 g/rev at 800 rpm (measured)

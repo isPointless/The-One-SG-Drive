@@ -108,7 +108,7 @@ private:
     float excessF_ = 0;            // filtered torque above idle (only updated at a steady speed)
     int16_t lastSet_ = 0;
     uint32_t setChangedAt_ = 0;
-    uint32_t settledSince_ = 0;    // rpm on the set rpm since (0 = not)
+    uint32_t settledSince_ = 0;    // set rpm first reached at (0 = not yet since the last change)
     float lastRpm_ = 0;
     uint32_t emptySince_ = 0;      // steady speed with torque at idle since (0 = grinding / not steady)
     bool sawGrinding_ = false;

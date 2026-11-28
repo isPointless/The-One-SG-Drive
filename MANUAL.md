@@ -36,8 +36,7 @@ The other USB-C port, on the long side under the display, is only for
    status. It should go to **Connected**.
    - **JMC:** the first time, the screen says *"First use, reboot drive"*. Switch the drive off and
      on once.
-   - **TSE:** the drive needs a one-time setup on its own panel, see [Drive notes](#drive-notes).
-     If your drive was set up for you, skip this.
+   - **TSE:** no setup needed. The grinder manufacturer already set the drive up.
 2. **Check the direction:** press **START** in RPM mode and check that the burrs turn the right
    way. If they don't, change *Menu → Advanced → Motor direction*.
 3. **Calibrate** (needed for automatic purge). The first time it connects, the controller asks
@@ -105,10 +104,19 @@ Each step can be set in *Menu → Purge settings*. Set a speed to 0 to skip that
 or the knob stops the grinder at any time. If nothing is ground for the *Auto off time*, it stops by
 itself.
 
+Turning the knob to change the speed while grinding cancels a coming purge (*Imminent!* goes back to
+*Detecting..*). About a second after the new speed is reached, the controller starts watching the
+load again.
+
 Automatic purge needs a [calibration](#first-start). Changing the drive type asks for a new one.
 
-If it purges while beans are still grinding, raise *Purge sensitivity*. If it never purges or keeps
-running empty, lower it.
+*Purge sensitivity* sets how far above the empty-grinder load the controller looks. Higher = it
+notices beans more easily, but the grinder must run closer to its empty load before it counts as
+empty. Watch the status at the bottom right:
+
+- It purges while beans are still grinding: raise it.
+- It stays on *Detecting..* while grinding (never *Imminent!*): raise it.
+- It shows *Imminent!*, but keeps running empty and doesn't purge: lower it.
 
 ## Grind by weight
 
@@ -169,7 +177,7 @@ to cancel. START in the list goes back.
 | Setting | What it does | Default |
 |---|---|---|
 | BACK | Back to the main menu | |
-| Purge sensitivity | 1-10. Higher if it purges while still grinding, lower if it never purges | 5 |
+| Purge sensitivity | 1-10. Higher if it purges too early or never shows *Imminent!*, lower if it stays on *Imminent!* while running empty | 5 |
 | Purge /w button | START while grinding starts a purge instead of just stopping | Enabled |
 | Purge RPM | Speed of the forward purge. 0 = off (no forward purge) | 2000 rpm |
 | Reverse RPM | Speed of the reverse purge. 0 = off (no reverse purge) | 0 (off) |
@@ -200,6 +208,7 @@ to cancel. START in the list goes back.
 | Min RPM | Lowest speed you can set | 100 rpm |
 | Motor torque | Torque limit of the motor, in % | 100 % |
 | Motor ramp | *JMC only:* drive stiffness, 0-12. Higher holds the speed tighter but can be louder. The drive needs a restart afterwards | 1 |
+| Motor acceleration | *RT only:* how fast the motor speeds up and stops. Normal = the drive's own setting; each step slower doubles the time, Fast halves it | Normal |
 | Motor direction | Normal / Reversed burr direction | Normal |
 | Drive type | TSE, JMC or RT. The controller restarts and asks for a new calibration | TSE (V1: JMC) |
 | Reset default | *RESET*: all settings back to default (calibration included) and restart | |
@@ -215,7 +224,7 @@ the others are cleared by pressing the knob once.
 | Wrong drive type selected? | Set the right drive in *Menu → Advanced → Drive type* |
 | Drive fault: 0x.. | The drive reports an alarm (the code is the drive's alarm number). Check the drive, then switch it off and on |
 | Drive packet loss | The connection to the drive is unreliable. Check the cable |
-| Drive setup check failed | (TSE) The drive's own setup doesn't allow safe control, see [Drive notes](#drive-notes) |
+| Drive setup check failed | (TSE) The drive's settings were changed from the manufacturer's setup, so it can't be controlled safely |
 | Motor stalled.. | The motor is blocked. Switch off and check the grinder |
 | Write error, please reboot all | Switch off the drive and the controller, then on again |
 | First use, reboot drive / Please Reboot Drive | (JMC) Switch the drive off and on to activate the new settings |
@@ -228,7 +237,7 @@ the others are cleared by pressing the knob once.
 
 ## Drive notes
 
-**TSE:** No special setup required
+**TSE:** no special setup. The grinder manufacturer already set the drive up.
 
 **JMC:** the controller runs the drive in *torque mode*, with a torque limit as a safety feature.
 To use the original remote control box again, set the drive's parameter **P01-01** back from **2 to

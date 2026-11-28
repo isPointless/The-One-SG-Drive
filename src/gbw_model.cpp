@@ -4,7 +4,7 @@
 
 namespace gbw {
 namespace {
-constexpr uint32_t STEADY_JUDGE_MS = 200;     // rpm on target this long before torque is trusted
+constexpr uint32_t STEADY_JUDGE_MS = 200;     // set rpm reached this long before torque is trusted
 constexpr float EXCESS_FILTER_MS = 60;        // low-pass on torque above idle
 constexpr uint32_t K_WINDOW_MS = 3000;        // torque -> flow calibration window (scale time)
 constexpr uint32_t K_MIN_WINDOW_MS = 800;     // ... at least this long
@@ -128,10 +128,11 @@ void Model::motorSample(uint32_t now, int16_t setRpm, float rpm, float torque, f
         setChangedAt_ = now;
         settledSince_ = 0;
     }
+    // Latched: the first time the rpm reaches the set rpm after a change. A drive whose speed swings
+    // (JMC: +-50 rpm) would otherwise keep restarting it; a load dip shows up in the torque anyway.
     const float tol = fmaxf_(setRpm * p_.settleTolPct / 100.0f, p_.settleTolMin);
-    const bool settled = setRpm > 0 && fabsf(rpm - setRpm) <= tol;
-    if(!settled) settledSince_ = 0;
-    else if(settledSince_ == 0) settledSince_ = now;
+    if(setRpm <= 0) settledSince_ = 0;
+    else if(settledSince_ == 0 && fabsf(rpm - setRpm) <= tol) settledSince_ = now;
 
     // Torque above idle only means grinding at a steady speed (no acceleration torque). While the
     // speed changes (slow phase start, stopping) the last steady value is held: same load per

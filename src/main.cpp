@@ -21,6 +21,7 @@ static const char* const OPT_SAVE[] = {"Don't save", "Save"};
 static const char* const OPT_RESET[] = {"Back", "RESET"};
 static const char* const OPT_DRIVE[] = {"TSE", "JMC", "RT"};   // order = DriveType
 static const char* const OPT_DIRECTION[] = {"Normal", "Reversed"};
+static const char* const OPT_ACCEL[] = {"Slowest", "Slower", "Slow", "Normal", "Fast"};   // RT_ACCEL_LEVELS
 #if BOARD_SELFTEST
 static const char* const OPT_ABOUT[] = {"Back", "Re-run self-test"};
 #else
@@ -83,6 +84,7 @@ menuEntry Menu4[NUM_MENU4_ITEMS] = {   // Advanced
     {"Min RPM",             default_minRPM,           absolute_min_rpm, 500, rpm_scalar, "MINRPM", "rpm", nullptr},
     {"Motor torque",        default_motor_torque,     1,   300,  1,    "MOTORTORQ",  "%",   nullptr},
     {"Motor ramp",          default_motor_ramp,       0,   12,   1,    "MOTORRMP",   "lvl", nullptr},
+    {"Motor acceleration",  default_rt_accel,         1,   RT_ACCEL_LEVELS, 1, "MOTORACCEL", "", OPT_ACCEL},
     {"Motor direction",     default_motor_direction,  0,   1,    1,    "MOTORDIR",   "",    OPT_DIRECTION},
     {"Drive type",          default_drive_type,       0,   DRIVE_TYPE_COUNT - 1, 1, "DRIVETYPE", "", OPT_DRIVE},
     {"Reset default",       0,                        0,   1,    1,    "RSTALL",     "",    OPT_RESET},
@@ -126,6 +128,7 @@ int menu_size(int menuNum) {
 
 bool menu_item_visible(int menuNum, int idx) {
     if(menuNum == 4 && idx == SETMOTORRAMP) return drive().supportsRamp;
+    if(menuNum == 4 && idx == SETMOTORACCEL) return drive().supportsAccel;
     return true;
 }
 
@@ -260,7 +263,8 @@ void loop() {
 }
 
 // Grinding / empty detection, based on the calibration table (idle torque + noise per 100 rpm).
-//  - torque is low-pass filtered and only judged once the rpm has settled on the set rpm
+//  - torque is low-pass filtered and only judged PURGE_SPINUP_MS after the set rpm is first reached
+//    (run start and every rpm change; an rpm change also clears a detected grind)
 //  - grinding: filtered torque above the GRINDING level for PURGE_GRIND_CONFIRM_MS
 //  - empty: below the (lower) EMPTY level for "Purge delay" -> purge. In between keeps the
 //    current state, so the last few beans don't end the grind early (hysteresis).
@@ -293,7 +297,7 @@ static void checkPurge() {
     static unsigned long startTime = 0;      // run start / last rpm change (auto off)
     static unsigned long lastCall = 0;
     static unsigned long lastSample = 0;
-    static unsigned long settledSince = 0;   // 0 = rpm not settled
+    static unsigned long spunUpAt = 0;       // 0 = set rpm not reached yet this run / since the last rpm change
     static unsigned long aboveSince = 0;     // 0 = not above the grinding level
     static float filtered = 0;
     static float idleSum = 0;                // empty-running samples for the drift correction
@@ -318,7 +322,7 @@ static void checkPurge() {
     if(millis() - lastCall > 500) {   // first call in a while: new run
         startTime = millis();
         ready_purge = false;
-        settledSince = aboveSince = 0;
+        aboveSince = spunUpAt = 0;
         filtered = abs(motor_currentTorque);
         lastSample = millis();
         idleSum = 0;
@@ -336,10 +340,16 @@ static void checkPurge() {
     }
     motor_setRPM = setRPM;
 
-    if(setRPM != last_setRPM) {   // rpm changed: wait for it to settle again, keep the grind state
+    // RPM changed: the torque shifts while it gets there, so start detecting from scratch. This also
+    // clears "Imminent!", which lets the user cancel a coming purge by turning the knob.
+    if(setRPM != last_setRPM) {
         last_setRPM = setRPM;
         startTime = millis();
-        settledSince = aboveSince = 0;
+        if(ready_purge) {
+            ready_purge = false;
+            disp_updateRequired = true;
+        }
+        aboveSince = spunUpAt = 0;
         idleSum = 0;
         idleCount = 0;
         idleSince = 0;
@@ -363,19 +373,17 @@ static void checkPurge() {
     lastSample = now;
     filtered += (abs(motor_currentTorque) - filtered) * (dt / (PURGE_FILTER_MS + dt));
 
-    // RPM settled on the set rpm?
-    const int16_t tol = max<int16_t>(setRPM * PURGE_RPM_TOL_PCT / 100, PURGE_RPM_TOL_MIN);
-    const bool onSpeed = abs(abs(motor_currentRPM) - setRPM) <= tol;
-    if(!onSpeed) {
-        settledSince = 0;
-        // Pulled down below the set rpm while grinding = load: not empty
-        if(ready_purge && abs(motor_currentRPM) < setRPM) lastActivity = now;
-        return;
+    // Spin-up: the torque stays raised for a while after the set rpm is first reached. Latch the
+    // moment it gets within PURGE_SPINUP_TOL_PCT once, and judge nothing until PURGE_SPINUP_MS later.
+    if(spunUpAt == 0) {
+        const int16_t spinTol = max<int16_t>(setRPM * PURGE_SPINUP_TOL_PCT / 100, PURGE_RPM_TOL_MIN);
+        if(abs(abs(motor_currentRPM) - setRPM) > spinTol) return;
+        spunUpAt = now;
+        DBG("spin-up to %d rpm: %lu ms\n", setRPM, now - startTime);
     }
-    if(settledSince == 0) settledSince = now;
-    if(now - settledSince < PURGE_SETTLE_MS) return;
-    if(!ready_purge && now - lastActivity < 1000) return;   // just after a button press / knob turn
+    if(now - spunUpAt < PURGE_SPINUP_MS) return;
 
+    // From here on only the torque is judged; an rpm dip under load shows up as high torque anyway
     const PurgeLevels l = purgeLevels(setRPM);
 #ifdef DEBUG_CALIB
     Serial.printf("torque %.2f  idle %.2f  empty %.2f  grind %.2f\n", filtered, l.idle, l.empty, l.grind);

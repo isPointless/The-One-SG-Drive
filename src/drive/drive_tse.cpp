@@ -325,6 +325,7 @@ const DriveBackend DRIVE_BACKEND_TSE = {
     1,      // torque limit in %
     100,    // live torque is in % of rated torque
     false,  // ramp: set PA40/41 on the drive itself
+    false,
     tseInit, tseTick, tseOff, tseSleep, tseReset,
     -1,     // as V2 on the KFM drive: forward grinding is a negative PA24 speed
     120,    // GbW start: SG64, 64 mm burrs: ~0.12 g/rev (guess, learned from the first shots)

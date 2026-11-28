@@ -50,6 +50,18 @@ commands (and reads speed/torque back the same way); no direction parameter on t
 changed. "Normal" on the TSE is a negative speed command, the same as the V2 firmware on the
 KFM drive; on JMC and RT it is positive.
 
+## RT motor acceleration
+
+Menu → Advanced → **Motor acceleration** (RT only): writes P05.21 / P05.22 (registers 521/522,
+torque mode acceleration / deceleration time constant, ms) to the drive's RAM while the motor is
+stopped. Levels 1..5: 4 = `RT_ACCEL_STOCK_MS` / `RT_DECEL_STOCK_MS`, every level lower doubles both
+times, 5 halves them. These registers are in the RS-EtherCAT manual V3.11, not in the RS485 manual
+V4.0; if the drive refuses them three times, the firmware leaves them alone until it reconnects.
+
+A debug build (`sg-drive-v2-debug`) prints the drive's ramp parameters at connect (P04.05/06,
+P05.05, P05.21..26) and the spin-up time of every run (`spin-up to N rpm: X ms`). The stock values
+are only what the drive loaded at power-up: power-cycle the drive before reading them.
+
 ## Calibration and purge detection
 
 Calibration spins the motor without beans in 100 rpm steps up to the drive's max rpm (TSE 2500,
@@ -57,19 +69,21 @@ JMC 2000, RT 2500) and stores the idle torque and its noise per step; in between
 At the first connection to an uncalibrated drive the controller asks for it (long press = yes);
 changing the drive type asks again. Without a calibration, auto purge is off ("Not calibrated").
 
-While grinding, the torque is filtered and only judged once the rpm is on target:
+While grinding, the torque is filtered and only judged from 1 s after the set rpm is first reached
+(run start and every rpm change; an rpm change also clears a detected grind):
 
-- grinding = above idle + max(4 x noise, 15 % of idle, 2 % rated torque) for 0.3 s
-- empty = below idle + max(2 x noise, 7 % of idle, 1 % rated torque) for "Purge delay" -> purge
+- grinding = above idle + max(4 x noise, 30 % of idle, 4 % rated torque) for 0.3 s
+- empty = below idle + max(3 x noise, 20 % of idle, 3 % rated torque) for "Purge delay" -> purge
 - between the two levels nothing changes, so the last beans don't end the grind early
 - every empty stretch (before a purge or an auto-off) corrects for warm-up drift of the idle
   torque (30 % per run, limited to 0.5x..1.5x of the calibration, reset at power-on)
 
 Menu → Purge Settings → **Purge sensitivity** (1..10, default 5) scales both margins above: 5 =
 as listed, every 3 levels up halves them (10 = x0.31, extremely sensitive), every 3 down doubles
-them (1 = x2.5). Purges while beans are still grinding: go higher. Never purges or keeps running
-empty: go lower. The base margins are constants in `definitions.h` (`PURGE_*`); `DEBUG_CALIB`
-logs torque and levels.
+them (1 = x2.5). Purges while beans are still grinding, or never detects grinding: go higher.
+Detects grinding but keeps running empty without purging: go lower.
+The base margins are constants in `definitions.h` (`PURGE_*`); `DEBUG_CALIB` logs torque and
+levels.
 
 ## PCB self-test
 
@@ -100,9 +114,9 @@ master: 500 round trips at 115200 baud. It needs no screen: open its serial moni
 a live log and commands (`h` = help, `v` = frame log), and its START LED shows the state
 (slow blink = listening, fast = testing, on = pass, triple blink = fail).
 
-## TSE drive commissioning (once, on the drive's own panel)
+## TSE drive setup (done by the grinder manufacturer)
 
-In short:
+The drive leaves the factory set up like this; the firmware only checks it:
 
 - PA71 = 1 (slave id), PA72 = 96 (9600 baud), PA73 = 0 (8N2)
 - SON / speed-select functions removed from DI1..DI4 (P3-0..P3-3: only 0, 2..6 allowed),

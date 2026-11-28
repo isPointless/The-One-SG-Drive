@@ -336,6 +336,7 @@ const DriveBackend DRIVE_BACKEND_JMC = {
     1,      // torque limit in %
     10,     // 0x6077 is in 0.1 %
     true,   // rigidity level via "Motor ramp"
+    false,
     jmcInit, jmcTick, jmcOff, jmcSleep, jmcReset,
     1,
     530,    // GbW start: 98 mm burrs: ~0.53 g/rev at 800 rpm (measured on an RT SG98)

@@ -26,6 +26,7 @@ struct DriveBackend {
     int16_t torqueScale;         // drive torque-limit units per menu % (RT works in 0.1 %)
     int16_t torquePercentNum;    // shown torque % = torquePercentNum * motor_currentTorque / menu torque
     bool supportsRamp;           // shows the "Motor ramp" menu item
+    bool supportsAccel;          // shows the "Motor acceleration" menu item
     void (*init)();
     bool (*tick)();              // called every loop, returns true when a reply was processed
     bool (*off)();               // blocking stop
