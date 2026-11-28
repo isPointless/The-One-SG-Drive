@@ -95,6 +95,7 @@ extern bool enterMenu;
 extern int16_t setRPM;
 extern uint32_t setWeight;   // mg (18 g = 18000)
 extern unsigned long lastActivity;
+void markActivity(const char* why);   // restarts the sleep/dim timer; debug builds log why
 extern bool ready_purge;
 
 /* errors: 0 = no error

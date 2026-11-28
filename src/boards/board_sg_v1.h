@@ -38,6 +38,9 @@
 #define LCD_GAP_Y           0
 #define LCD_INVERT_COLORS   true    // IPS panel
 #define LCD_BUF_LINES       34      // lines per DMA draw buffer (2 buffers)
+#define LCD_CORNER_R        40      // rounded panel corners (radius in px, estimate): text keeps clear.
+                                    // Check: the self-test display frame follows this radius; its
+                                    // corners must be fully visible and touch the screen's corners.
 
 // ---- RS485 transceiver U6 (MAX3485) ----
 #define PIN_RS485_TX        17  // -> DI

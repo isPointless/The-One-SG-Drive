@@ -13,8 +13,8 @@ board is a compile-time choice (`-DBOARD_xxx`), so a build contains no code for 
 | `sg-drive-v2` / `sg-drive-v2-debug` | SG PCB V2 (The One) | `src/boards/board_sg_drive.h` |
 | `sg-drive-v1` / `sg-drive-v1-debug` | SG PCB V1 (original SG98 remote) | `src/boards/board_sg_v1.h` |
 | `sg-drive-v2-selftest` / `sg-drive-v1-selftest` | V2 / V1 | self-test on every boot |
-| `tool-rs485-station` | V2 | RS485 pair-test partner (for V2 and V1 boards under test) |
-| `lcd-verify` | V2 | display bring-up |
+| `tool-rs485-station-v2` | V2 | RS485 pair-test partner (for V2 and V1 boards under test) |
+| `tool-jmc-probe-v1` | V1 | JMC drive register prober (read + write-back scan over serial), see [JMC_PROBE.md](JMC_PROBE.md); `-t fetch` copies its saved log + CSV into `jmc-probe-results/` |
 
 Per-board features live in the board header (`BOARD_WAKE_ENC_BTN`, `BOARD_SELFTEST`,
 `BOARD_SELFTEST_AUTO`, `BOARD_STRONG_PULLUPS`, `BOARD_BOOT_ANIMATION`, `BOARD_DEFAULT_DRIVE`,
@@ -108,9 +108,10 @@ the app starts normally from then on.
   pull-ups sit behind series resistors, so the internal pull-down test does not apply).
 
 The RS485 partner can be another board in the same self-test step, or (easiest) a known-good
-board running the tool firmware `tool-rs485-station` (`test_fw/rs485_station`, never part of the
-grinder build). The station listens all the time and follows the board under test, which is the
-master: 500 round trips at 115200 baud. It needs no screen: open its serial monitor (115200) for
+**V2** board running the tool firmware `tool-rs485-station-v2` (`test_fw/rs485_station`, never part
+of the grinder build). The station is always a V2 PCB; the board under test can be a V2 or a V1
+(same protocol, baud and framing; V1's separate RE# pin is handled on its own side).
+The station listens all the time and follows the board under test, which is the master: 500 round trips at 115200 baud. It needs no screen: open its serial monitor (115200) for
 a live log and commands (`h` = help, `v` = frame log), and its START LED shows the state
 (slow blink = listening, fast = testing, on = pass, triple blink = fail).
 
@@ -133,6 +134,7 @@ drive's EEPROM. An unsafe input setup shows "Drive setup check failed".
 src/
   main.cpp / .h        state machine, menus (tables at the top), purge, sleep
   io.cpp               buttons, encoder, LED: all control logic (do_io)
+  encoder.cpp / .h     rotary encoder on the pulse counter (ESP-IDF pulse_cnt driver)
   display.cpp          screens (LVGL)
   lcd.cpp              ST7789 + LVGL driver (ESP-IDF esp_lcd, DMA)
   gbw.cpp              BLE scale + grind by weight
@@ -205,7 +207,9 @@ one it resets them to defaults on its first boot (the self-test result is always
 `SETTINGS_VERSION` whenever a release changes the meaning or layout of stored settings. The page
 shows the firmware build ID and settings version (from `manifest.json`), both also in Menu > About,
 so users can see beforehand whether an update resets their settings. For a new board the flasher
-offers *Erase device* (full erase).
+offers *Erase device* (full erase). For now the page ticks it by default (a script in
+`web-flasher/index.html` ticks ESP Web Tools' checkbox, which has no option for that): firmware in
+the field may have used more of NVS, so everyone updating gets a clean start. Untick = keep NVS.
 
 ## Boards sold with this firmware
 

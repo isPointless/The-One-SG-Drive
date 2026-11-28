@@ -1,12 +1,12 @@
 // RS485 board-to-board test protocol (no UI). Used by the PCB self-test (rs485 step) and by
-// the RS485 station tool firmware (env tool-rs485-station, test_fw/rs485_station).
+// the RS485 station tool firmware (env tool-rs485-station-v2, test_fw/rs485_station).
 //
 // Two boards with their RS485 ports connected find each other with HELLO frames. One side is
 // master and sends PAIR_PINGS pings (text + changing bit pattern) that the other side echoes
 // back. PASS = every ping answered with an intact echo and no CRC errors.
 //
 // Roles:
-//   - board under test (self-test, pair_begin(false)) + station (tool-rs485-station,
+//   - board under test (self-test, pair_begin(false)) + station (tool-rs485-station-v2,
 //     pair_begin(true)): the board under test is always master, the station only answers.
 //   - two boards of the same kind: the lower MAC is master.
 // A station never locks up after a run: it keeps listening and re-syncs to any HELLO or PING,

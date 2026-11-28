@@ -12,7 +12,7 @@ constexpr uint8_t SOF = 0xA5;
 constexpr uint8_t MAX_PAYLOAD = 80;
 constexpr uint8_t PATTERN_LEN = 16;
 constexpr uint8_t ROLE_DUT = 0;       // board under test (self-test)
-constexpr uint8_t ROLE_STATION = 1;   // tool-rs485-station firmware: always listening
+constexpr uint8_t ROLE_STATION = 1;   // tool-rs485-station-v2 firmware: always listening
 
 enum FrameType : uint8_t { HELLO = 1, PING = 2, PONG = 3, RESULT = 4, RERUN = 5 };
 

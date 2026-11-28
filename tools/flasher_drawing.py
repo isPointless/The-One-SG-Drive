@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draw web-flasher/usb-port.svg: the controller seen from the front, with the USB-C plug going
-into the ESP port, for the browser flasher page.
+into the ESP port, for the browser flasher page. Also web-flasher/board-v2.svg: the same without
+the plug, for the board choice. (V1: tools/flasher_drawing_v1.py.)
 
 The outline, display window, encoder hole and button hole are the real front face of the 123 mm
 housing (SG-PCB-V2 repo: V2/housing/assembly_in_place/..., PCB coordinates), so positions match the CAD. On top: a 20 mm
@@ -21,6 +22,7 @@ HW = ROOT.parent / "SG-PCB-V2"
 STL = HW / "V2/housing/assembly_in_place/housing_123mm_elbow-fitted-first/front_123mm_elbow-fitted-first.stl"
 CAD = HW / "V2/housing/cad/sg64_parts.py"
 OUT = ROOT / "web-flasher/usb-port.svg"
+OUT_BOARD = ROOT / "web-flasher/board-v2.svg"   # same without the plug: board choice on the page
 
 KNOB_D = 20.0          # knob drawn over the encoder (mm)
 ACCENT = "#2bb04a"     # readable on light and dark page backgrounds
@@ -73,6 +75,12 @@ def path(loop):
 
 
 def main():
+    OUT.write_text(drawing(True))
+    OUT_BOARD.write_text(drawing(False))
+    print(f"wrote {OUT.relative_to(ROOT)} and {OUT_BOARD.relative_to(ROOT)}")
+
+
+def drawing(with_plug):
     outline, window, button, encoder = front_face_loops()[:4]
     usb_x = cad_value(r"^USB_ESP\s*=\s*dict\(xc=([-\d.]+)")[0]
     enc_x, enc_y = cad_value(r"^ENC\s*=\s*\(([-\d.]+),\s*([-\d.]+)\)")
@@ -88,11 +96,12 @@ def main():
     plug_w, plug_h, tongue_w, tongue_h, gap = 12.0, 15.0, 8.4, 3.0, 9.0
     plug_top = bottom + gap
     vb_x0, vb_x1 = x0 - 3, x1 + 3
-    vb_y0, vb_y1 = top - 3, plug_top + plug_h + 12
+    vb_y0, vb_y1 = top - 3, (plug_top + plug_h + 12) if with_plug else bottom + 3
 
     s = []
     s.append(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb_x0:.1f} {vb_y0:.1f} {vb_x1 - vb_x0:.1f} {vb_y1 - vb_y0:.1f}" '
-             'role="img" aria-label="Plug the USB-C cable into the port on the long side, below the display">')
+             'role="img" aria-label="' + ("Plug the USB-C cable into the port on the long side, below the display" if with_plug
+                                           else "The One (SG PCB V2): display, knob and START button side by side") + '">')
     s.append('<defs><radialGradient id="knob" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#9aa09a"/>'
              '<stop offset="1" stop-color="#3a3e3a"/></radialGradient>'
              f'<marker id="head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto">'
@@ -115,6 +124,9 @@ def main():
     s.append(f'<circle cx="{btn_x:.2f}" cy="{-btn_y:.2f}" r="{btn_r - 0.3:.2f}" fill="#9aa09a" stroke="#141614" stroke-width="0.5"/>')
     s.append(f'<circle cx="{btn_x:.2f}" cy="{-btn_y:.2f}" r="{btn_r - 2.2:.2f}" fill="none" stroke="{ACCENT}" stroke-width="0.8" opacity="0.8"/>')
     s.append(f'<circle cx="{btn_x:.2f}" cy="{-btn_y:.2f}" r="{btn_r - 3.4:.2f}" fill="#c4c9c4"/>')
+    if not with_plug:
+        s.append("</svg>")
+        return "\n".join(s) + "\n"
     # port opening on the edge (highlighted)
     s.append(f'<rect x="{usb_x - 4.65:.2f}" y="{bottom - 0.9:.2f}" width="9.3" height="1.8" rx="0.9" fill="{ACCENT}"/>')
     # plug: metal tongue, overmold, cable
@@ -132,8 +144,7 @@ def main():
     s.append(f'<text x="{ax + 3.5:.2f}" y="{plug_top + 11.5:.2f}" font-family="system-ui,sans-serif" font-size="3.8" '
              'fill="#8a908a">this port, under the display</text>')
     s.append("</svg>")
-    OUT.write_text("\n".join(s) + "\n")
-    print(f"wrote {OUT.relative_to(ROOT)}  (USB at x={usb_x}, encoder at {enc_x},{enc_y}, button at {btn_x:.1f})")
+    return "\n".join(s) + "\n"
 
 
 if __name__ == "__main__":

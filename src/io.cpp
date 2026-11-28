@@ -8,12 +8,12 @@
 // Calibrate:       long press the encoder on "Calibrate"
 #include <math.h>
 #include <JC_Button.h>
-#include <ESP32Encoder.h>
 #include "io.h"
 #include "main.h"
 #include "boards/board.h"
 #include "drive/drive.h"
 #include "display.h"
+#include "encoder.h"
 #include "gbw.h"
 #include "pdata.h"
 #if BOARD_SELFTEST
@@ -23,7 +23,7 @@
 // The board has 10k pull-ups and RC debounce on every input: no internal pull-ups.
 static Button enc_button(PIN_ENC_BTN, 25, false);
 static Button start_button(PIN_BTN, 25, false);
-static ESP32Encoder encoder;
+static QuadEncoder encoder;
 
 static bool longPress = false;
 
@@ -70,10 +70,7 @@ void io_init() {
     ignoreEncPress = enc_button.isPressed();
     ignoreStartPress = start_button.isPressed();
 
-    ESP32Encoder::useInternalWeakPullResistors = puType::none;   // 10k pull-ups on the board
-    encoder.attachFullQuad(PIN_ENC_A, PIN_ENC_B);
-    encoder.setFilter(250);
-    encoder.setCount(0);
+    if(!encoder.begin(PIN_ENC_A, PIN_ENC_B)) DBG("encoder: pulse counter init failed\n");
 
     ledcAttach(PIN_BTN_LED, 2000, 10);
     ledcWrite(PIN_BTN_LED, 0);
@@ -437,26 +434,24 @@ static bool pressedLong() {
 
 // Encoder clicks since the last call (positive = original SG98 direction).
 static int16_t encoder_change() {
-    static int32_t lastDetent = 0;
-    const int32_t count = (int32_t)encoder.getCount();
-    // Round to the nearest detent so the value changes halfway between clicks, not on noise
-    const int32_t half = ENC_COUNTS_PER_DETENT / 2;
-    const int32_t detent = count >= 0 ? (count + half) / ENC_COUNTS_PER_DETENT
-                                      : -((-count + half) / ENC_COUNTS_PER_DETENT);
-    const int16_t change = (int16_t)((lastDetent - detent) * ENC_DIRECTION);
-    lastDetent = detent;
-    if(change != 0) {
-        lastActivity = millis();
-        disp_updateRequired = true;
-    }
-    return change;
+    static int32_t base = 0;   // raw count of the last registered click
+    // A click counts once the knob is a whole detent away from the last one: a contact that
+    // chatters by a count or so at rest never registers. (Rounding to the nearest detent put
+    // the step only 1 count from a rest position on 2-count encoders (V1), so chatter flipped
+    // the value back and forth and every flip counted as activity: the sleep timer never ran out.)
+    const int32_t detents = (encoder.count() - base) / ENC_COUNTS_PER_DETENT;   // toward zero
+    if(detents == 0) return 0;
+    base += detents * ENC_COUNTS_PER_DETENT;
+    markActivity("knob turned");
+    disp_updateRequired = true;
+    return (int16_t)(-detents * ENC_DIRECTION);
 }
 
 // Edge detection on release, like the original: each call reads the button once.
 static bool ENC_BUTTON() {
     enc_button.read();
     if(enc_button.wasReleased()) {
-        lastActivity = millis();
+        markActivity("knob pressed");
         if(ignoreEncPress) { ignoreEncPress = false; return false; }
         disp_updateRequired = true;
         return true;
@@ -467,7 +462,7 @@ static bool ENC_BUTTON() {
 static bool START_BUTTON() {
     start_button.read();
     if(start_button.wasReleased()) {
-        lastActivity = millis();
+        markActivity("START pressed");
         if(ignoreStartPress) { ignoreStartPress = false; return false; }
         disp_updateRequired = true;
         return true;

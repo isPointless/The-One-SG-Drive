@@ -5,7 +5,7 @@
 // so a dead button cannot hang the test. Everything is also logged on USB serial ("ST:").
 #include "selftest.h"
 #include <Arduino.h>
-#include <ESP32Encoder.h>
+#include "encoder.h"
 #include <Preferences.h>
 #include <driver/gpio.h>
 #include <esp_sleep.h>
@@ -16,6 +16,7 @@
 #if BOARD_SELFTEST   // boards without a factory self-test don't build any of this
 #include "definitions.h"
 #include "lcd.h"
+#include "ui_safe.h"
 #include "rs485_pair.h"
 #include "build_id.h"
 
@@ -170,7 +171,9 @@ void uiInit() {
 
     titleLabel = lv_label_create(screen);
     lv_obj_set_style_text_font(titleLabel, &lv_font_montserrat_20, 0);
-    lv_obj_align(titleLabel, LV_ALIGN_TOP_LEFT, 8, 6);
+    // Top row: clear of the rounded corners (LCD_CORNER_R)
+    const lv_coord_t topSide = max<lv_coord_t>(8, ui_row_inset(6, 24) + 3);
+    lv_obj_align(titleLabel, LV_ALIGN_TOP_LEFT, topSide, 6);
 
     textLabel = lv_label_create(screen);
     lv_obj_set_style_text_font(textLabel, &lv_font_montserrat_16, 0);
@@ -183,13 +186,13 @@ void uiInit() {
     lv_obj_set_style_text_color(infoLabel, lv_palette_main(LV_PALETTE_YELLOW), 0);
     lv_label_set_long_mode(infoLabel, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(infoLabel, LCD_WIDTH - 16);
-    lv_obj_align(infoLabel, LV_ALIGN_BOTTOM_LEFT, 8, -20);
+    // placed above the hint below, once the hint's height is known
 
     timeLabel = lv_label_create(screen);
     lv_obj_set_style_text_font(timeLabel, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(timeLabel, lv_palette_main(LV_PALETTE_CYAN), 0);
     lv_label_set_text(timeLabel, "");
-    lv_obj_align(timeLabel, LV_ALIGN_TOP_RIGHT, -8, 8);
+    lv_obj_align(timeLabel, LV_ALIGN_TOP_RIGHT, -topSide, 8);
 
     // 1 px white frame on the outermost pixels: checks panel offset/orientation
     frame = lv_obj_create(screen);
@@ -198,6 +201,7 @@ void uiInit() {
     lv_obj_set_style_border_width(frame, 1, 0);
     lv_obj_set_style_border_color(frame, lv_color_white(), 0);
     lv_obj_set_style_border_opa(frame, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(frame, LCD_CORNER_R, 0);   // follows the panel's rounded corners
     lv_obj_add_flag(frame, LV_OBJ_FLAG_HIDDEN);
 
     // Always visible: how to get out without finishing
@@ -205,13 +209,26 @@ void uiInit() {
     lv_obj_set_style_text_font(hintLabel, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(hintLabel, lv_palette_main(LV_PALETTE_GREY), 0);
     lv_label_set_text(hintLabel, "Hold START + encoder press 3 s = accept board, skip test");
-    lv_obj_align(hintLabel, LV_ALIGN_BOTTOM_LEFT, 8, -4);
+    {
+        // Centred, as wide as the rounded corners allow at the bottom; wraps if it must
+        const lv_coord_t h = lv_font_get_line_height(&lv_font_montserrat_12);
+        const lv_coord_t side = max<lv_coord_t>(8, ui_row_inset(LCD_HEIGHT - 4 - h, h) + 3);
+        lv_label_set_long_mode(hintLabel, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(hintLabel, LCD_WIDTH - 2 * side);
+        lv_obj_set_style_text_align(hintLabel, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(hintLabel, LV_ALIGN_BOTTOM_MID, 0, -4);
+        lv_obj_update_layout(hintLabel);
+        const lv_coord_t hintH = lv_obj_get_height(hintLabel);
+        lv_obj_align(infoLabel, LV_ALIGN_BOTTOM_LEFT, 8, -(4 + hintH + 2));
+    }
 
     // Summary screen only: failure details + yellow instructions in a box on the right
     summaryBox = lv_obj_create(screen);
     lv_obj_remove_style_all(summaryBox);
     lv_obj_clear_flag(summaryBox, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(summaryBox, LCD_WIDTH - 160, LCD_HEIGHT - 38);   // right of the 140 px result list
+    // Right of the 140 px result list; its bottom corner stays inside the rounded panel corner
+    const lv_coord_t boxBottom = max<lv_coord_t>(6, ui_edge_clearance(6));
+    lv_obj_set_size(summaryBox, LCD_WIDTH - 160, LCD_HEIGHT - 32 - boxBottom);
     lv_obj_align(summaryBox, LV_ALIGN_TOP_RIGHT, -6, 32);
     lv_obj_set_style_border_width(summaryBox, 1, 0);
     lv_obj_set_style_border_color(summaryBox, lv_palette_main(LV_PALETTE_YELLOW), 0);
@@ -481,7 +498,7 @@ void stepDisplay() {
     lv_obj_clear_flag(frame, LV_OBJ_FLAG_HIDDEN);
     ui("Display",
        "Were the colours RED, GREEN, BLUE, WHITE, BLACK, and is the thin white frame "
-       "visible on all 4 edges?\nEncoder press = YES   START = NO");
+       "visible all the way round, corners included?\nEncoder press = YES   START = NO");
     const int8_t answer = askYesNo(60000);
     lv_obj_add_flag(frame, LV_OBJ_FLAG_HIDDEN);
     record("Display", answer == 1, answer == 1 ? "colours and edges OK" : answer == 0 ? "operator: NOT OK" : "no answer");
@@ -521,15 +538,12 @@ void stepButtons() {
 }
 
 void stepEncoder() {
-    ESP32Encoder::useInternalWeakPullResistors = puType::none;
-    ESP32Encoder enc;
-    enc.attachFullQuad(PIN_ENC_A, PIN_ENC_B);
-    enc.setFilter(250);
-    enc.setCount(0);
+    QuadEncoder enc;
+    enc.begin(PIN_ENC_A, PIN_ENC_B);
 
     // Same conversion as the app (io.cpp): positive = increase
     auto clicks = [&]() {
-        return (int32_t)(-enc.getCount() * ENC_DIRECTION) / ENC_COUNTS_PER_DETENT;
+        return (int32_t)(-(int64_t)enc.count() * ENC_DIRECTION) / ENC_COUNTS_PER_DETENT;
     };
 
     bool ok = true;
@@ -545,13 +559,13 @@ void stepEncoder() {
     uint32_t stableSince = 0;
     bool moved = false;
     while(millis() - start < 60000) {
-        const int64_t raw = enc.getCount();
+        const int64_t raw = (int64_t)enc.count();
         if(raw != lastRaw) { lastRaw = raw; stableSince = millis(); }
         if(raw != 0 && millis() - stableSince >= 500) { moved = true; break; }   // settled in a detent
         info("raw count %lld", raw);
         pump(10);
     }
-    const int64_t rawOne = enc.getCount();
+    const int64_t rawOne = (int64_t)enc.count();
     const int64_t expectedOne = -(int64_t)ENC_COUNTS_PER_DETENT * ENC_DIRECTION;   // app: +1 click
     if(!moved) { ok = false; strlcpy(why, "no movement (timeout)", sizeof(why)); }
     else if(rawOne == -expectedOne) { ok = false; strlcpy(why, "reversed: flip ENC_DIRECTION", sizeof(why)); }
@@ -569,11 +583,11 @@ void stepEncoder() {
         resetAnswers();
     }
     while(ok && millis() - start < 60000) {
-        info("Clicks: %ld   (raw %lld)", (long)clicks(), enc.getCount());
+        info("Clicks: %ld   (raw %lld)", (long)clicks(), (int64_t)enc.count());
         if(releasedEvent(encPress)) { clicked = true; break; }
         pump(20);
     }
-    const int64_t rawCw = enc.getCount();
+    const int64_t rawCw = (int64_t)enc.count();
     const int32_t cw = clicks();
     if(!ok) {}   // part a) already failed, keep its reason
     else if(!clicked) { ok = false; strlcpy(why, "timeout", sizeof(why)); }
@@ -591,18 +605,18 @@ void stepEncoder() {
         clicked = false;
         resetAnswers();
         while(millis() - start < 60000) {
-            info("Clicks: %ld   (raw %lld)", (long)clicks(), enc.getCount());
+            info("Clicks: %ld   (raw %lld)", (long)clicks(), (int64_t)enc.count());
             if(releasedEvent(encPress)) { clicked = true; break; }
             pump(20);
         }
         if(!clicked) { ok = false; strlcpy(why, "timeout", sizeof(why)); }
-        else if(enc.getCount() != 0) {
+        else if((int64_t)enc.count() != 0) {
             ok = false;
-            snprintf(why, sizeof(why), "back at %lld counts, not 0 (lost steps)", enc.getCount());
+            snprintf(why, sizeof(why), "back at %lld counts, not 0 (lost steps)", (int64_t)enc.count());
         }
     }
 
-    enc.detach();
+    enc.end();
     Serial.printf("ST: encoder %ld clicks cw, raw %lld\n", (long)cw, rawCw);
     if(ok) record("Encoder", true, "%ld clicks there and back, no steps lost", (long)cw);
     else record("Encoder", false, "%s", why);
@@ -632,7 +646,7 @@ void stepLed() {
 void stepRs485() {
     begin("RS485");
     ui("RS485",
-       "Connect the RS485 port to the RS485 station (tool-rs485-station) or to "
+       "Connect the RS485 port to the RS485 station (tool-rs485-station-v2) or to "
        "a board that is also in this step.\nSTART = skip this test");
     pair_begin();
     resetAnswers();

@@ -397,7 +397,7 @@ void do_gbw() {
         if(motor_setRPM != 0) motorOff();
         if(properShot && !resumedShot) gbw_learn();
         learned = true;
-        lastActivity = millis();
+        markActivity("grind by weight finished");
     }
 
     // Done

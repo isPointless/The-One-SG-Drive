@@ -12,3 +12,5 @@ web-flasher/manifest*.json
 logs/
 # Manufacturers' drive manuals (copyrighted) - local only
 Drive manuals/
+# JMC probe results fetched from a board (pio run -e tool-jmc-probe-v1 -t fetch)
+jmc-probe-results/

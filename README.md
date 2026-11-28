@@ -10,11 +10,20 @@ It is designed for the LingLong **SG64** and **SG98** with their servo drives. I
 run any servo-motor grinder whose drive talks Modbus over RS485, but only the **JMC**, **RT** and
 **TSE** drives are implemented.
 
-> ⚠ Hobby project, use at your own risk. Changing motor settings directly affects how the grinder
-> runs.
+> ⚠ **Use at your own risk.** Changing motor settings directly affects how the grinder runs.
+>
+> **Disclaimer of liability.** The boards, their designs and this firmware are provided "as is",
+> without warranty of any kind, express or implied, including but not limited to the warranties of
+> merchantability, fitness for a particular purpose and non-infringement. To the maximum extent
+> permitted by applicable law, the designers, makers, contributors and distributors of these boards
+> and this firmware shall in no event be liable for any claim, damage or other liability, whether
+> direct, indirect, incidental, special, exemplary or consequential, including but not limited to
+> damage to grinders, servo drives, motors or other property, personal injury, or loss of use,
+> arising out of or in connection with the installation, use or inability to use them, even if
+> advised of the possibility of such damage. Installing and using them is entirely at your own risk
+> and responsibility.
 
-**[📖 User manual](MANUAL.md)** · **[⬇ Install / update the firmware](#how-to-install)** ·
-**[🔧 Hardware (PCB + housing)](https://github.com/isPointless/SG-PCB-V2)**
+**[📖 User manual](MANUAL.md)** · **[⬇ Install / update the firmware](#how-to-install)**
 
 ## How to install
 
@@ -35,7 +44,9 @@ need to download or set up anything.
    Use a cable that can transfer data, not a charge-only cable. The other USB-C port, at the end,
    goes to the grinder.
 
-   On the original SG98 remote (V1), use its only USB-C port. Located on the bottom. 
+   On the original SG98 remote (V1), use its only USB-C port: underneath, right below the knob.
+
+   <img src="web-flasher/usb-port-v1.svg" alt="Original SG98 remote: plug the USB-C cable into the port underneath, below the knob" width="300">
 
 3. **Pick your controller on the page** (The One / V2, or the original SG98 remote / V1), click
    **"Install firmware"**, choose the controller in the list that pops up, and confirm.
@@ -68,10 +79,9 @@ The [manual](MANUAL.md#updating-the-firmware) explains how to check this beforeh
   running a coffee grinder through a bus-controlled motor driver was born. 
 - **V1, "LL RS485 Grind Controller":** the first replacement remote for the SG98. It had RT and
   JMC drives, a small display and a knob, and introduced automatic purging and grind by weight.
-  Built as a hobby project for the community.
-- **SG PCB V2:** a new board for both the SG64 and the SG98. It has an ESP32-S3, a 1.9" colour
-  display, a knob with push button, a START button with LED, and RS485 over USB-C (also the power
-  supply). It comes with a 3D-printed housing.
+- **SG PCB V2:** a new board built for the SG64, and compatible with the SG98. It has an ESP32-S3,
+  a 1.9" colour display, a knob with push button, a START button with LED, and RS485 over USB-C
+  (also the power supply).
 - **The One:** the firmware rebuilt for the V2 board. It adds a new display interface, TSE drive
   support, calibrated purge detection, support for 20+ scales, a factory self-test and the browser
   installer.
@@ -81,8 +91,7 @@ The [manual](MANUAL.md#updating-the-firmware) explains how to check this beforeh
 - **Firmware** (this repository): free software under the
   [GNU General Public License v3.0 or later](LICENSE). You may use, study, change and share it. If
   you share changed firmware, it must stay open source under the same license.
-- **PCB and housing**: these are in the separate
-  [SG-PCB-V2](https://github.com/isPointless/SG-PCB-V2) repository, under
+- **PCB and housing**: these are in the separate SG-PCB-V2 repository (private), under
   **CC BY-NC-SA 4.0**. You may build one for yourself, as long as you credit the design.
   **Selling boards or housings is not allowed** without written permission.
 

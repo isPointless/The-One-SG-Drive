@@ -171,6 +171,15 @@ void setup() {
 #endif
     DBG("The One SG Drive - %s\n", BOARD_NAME);
 
+#ifdef DEBUG
+    {
+        // Why did it start: a wake-up from deep sleep (and which pin), or a reset/power-on
+        const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+        DBG("boot: reset reason %d, wake cause %d", (int)esp_reset_reason(), (int)cause);
+        if(cause == ESP_SLEEP_WAKEUP_EXT1) DBG(" (pins 0x%llx)", (unsigned long long)esp_sleep_get_ext1_wakeup_status());
+        DBG(", slept before: %s\n", rtc_bootFlag1 ? "yes" : "no");
+    }
+#endif
     if(rtc_bootFlag1) sleep_release();
 
     // New/unverified PCB: factory self-test first (one NVS read once it has passed)
@@ -198,7 +207,7 @@ void setup() {
     xTaskCreatePinnedToCore(scaleTask, "ScaleTask", 8192, nullptr, 1, nullptr, 0);
 
     enableLoopWDT();
-    lastActivity = millis();
+    markActivity("start-up");
 }
 
 #ifdef DEBUG
@@ -252,12 +261,12 @@ void loop() {
             break;
         case GRINDING_GBW:
             do_gbw();
-            lastActivity = millis();
+            markActivity("grinding by weight");
             break;
         case CALIBRATING:
             ledAction(1);
             Calibrate();
-            lastActivity = millis();
+            markActivity("calibrating");
             break;
     }
 }
@@ -361,7 +370,7 @@ static void checkPurge() {
         learnIdle();   // the whole run was empty running
         motor_setRPM = 0;
         state = IDLE;
-        lastActivity = millis();
+        markActivity("auto off");
         return;
     }
 
@@ -486,17 +495,40 @@ static void calibrationPromptCheck() {
     if(pdata_calibration_valid()) return;
     calPromptReturn = state;
     state = CAL_PROMPT;
-    lastActivity = millis();
+    markActivity("calibration prompt");
     disp_updateRequired = true;
+}
+
+// Something happened: restart the sleep (and dim) timer. Debug builds log what it was, so a
+// timer that never runs out shows its cause on the serial monitor.
+void markActivity(const char* why) {
+    lastActivity = millis();
+#ifdef DEBUG
+    static const char* lastWhy = nullptr;
+    static unsigned long lastLog = 0;
+    if(why != lastWhy || millis() - lastLog > 5000) {   // repeats (e.g. while grinding) every 5 s
+        DBG("activity: %s\n", why);
+        lastWhy = why;
+        lastLog = millis();
+    }
+#endif
 }
 
 static void sleepTimeCheck() {
     if(Menu1[SETSLEEP].value == 0) return;
     if(state == GRINDING || state == GRINDING_GBW || state == PURGING || state == CALIBRATING) return;
     const unsigned long sleepAfter = (unsigned long)Menu1[SETSLEEP].value * 60000UL;
+#ifdef DEBUG
+    static unsigned long lastLog = 0;
+    if(millis() - lastLog > 30000) {
+        lastLog = millis();
+        const unsigned long idle = millis() - lastActivity;
+        DBG("sleep timer: idle %lu s of %lu s (state %d)\n", idle / 1000, sleepAfter / 1000, (int)state);
+    }
+#endif
     if(millis() - lastActivity > sleepAfter) {
         state = SLEEPING;
-        DBG("sleep\n");
+        DBG("sleep: %lu min without activity\n", (unsigned long)Menu1[SETSLEEP].value);
     }
 }
 
@@ -521,8 +553,26 @@ void sleep_init() {
 #endif
     rtc_gpio_hold_en((gpio_num_t)PIN_LCD_BL);
 
-    // Both buttons are RTC IO with 10k pull-ups and RC debounce on the board, so no
-    // internal pulls. EXT1 configures the pins as RTC inputs itself.
+    // The wake buttons have external pull-ups and RC debounce on the board. EXT1 makes the pins
+    // RTC inputs, but leaves the RTC pad's own pull resistors as they are - and the internal
+    // pull-down (~45k) can be on. V1's START pull-up is weak (51k + 10k in series): against that
+    // pull-down the pin sits around 1.4 V, reads as pressed and wakes the controller at once
+    // (it slept and restarted within a second). V2's stiff 10k pull-up overpowered it. So: both
+    // internal pulls off on every wake pin, explicitly.
+    for(uint8_t pin = 0; pin < 64; pin++) {
+        if(!(WAKE_PIN_MASK & (1ULL << pin))) continue;
+        rtc_gpio_pulldown_dis((gpio_num_t)pin);
+        rtc_gpio_pullup_dis((gpio_num_t)pin);
+    }
+
+    // A wake pin that is low now wakes the controller straight away (it restarts at once).
+    // Read before EXT1 takes the pins over as RTC inputs.
+    DBG("sleep: entering deep sleep, START pin %d", digitalRead(PIN_BTN));
+#if BOARD_WAKE_ENC_BTN
+    DBG(", knob button pin %d", digitalRead(PIN_ENC_BTN));
+#endif
+    DBG(" (1 = released; 0 wakes it at once)\n");
+
     esp_sleep_enable_ext1_wakeup(WAKE_PIN_MASK, ESP_EXT1_WAKEUP_ANY_LOW);   // wake on press
 
     Serial.flush();
@@ -540,6 +590,5 @@ static void sleep_release() {
 #if BOARD_WAKE_ENC_BTN
     rtc_gpio_deinit((gpio_num_t)PIN_ENC_BTN);
 #endif
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT1);
     rtc_bootFlag1 = false;
 }

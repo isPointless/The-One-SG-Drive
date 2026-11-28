@@ -39,6 +39,7 @@
 #define LCD_GAP_Y           35      // 170-line panel sits in the middle of the 240-line ST7789 RAM
 #define LCD_INVERT_COLORS   true    // IPS panel
 #define LCD_BUF_LINES       34      // lines per DMA draw buffer (2 buffers)
+#define LCD_CORNER_R        0       // square panel corners (the layout keeps its own bezel margins)
 
 // ---- RS485 transceiver U1 (THVD2410) ----
 #define PIN_RS485_TX        17  // -> D

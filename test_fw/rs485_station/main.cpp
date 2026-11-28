@@ -1,4 +1,4 @@
-// TOOL - RS485 station (env: tool-rs485-station). Separate firmware, never part of the grinder build.
+// TOOL - RS485 station (env: tool-rs485-station-v2). Separate firmware, never part of the grinder build.
 //
 // Flash this onto a known-good SG64/98 drive PCB and leave it powered. It listens all the time
 // and follows whatever board talks to it: a board in its self-test RS485 step is the master,
@@ -26,6 +26,10 @@
 #include "boards/board.h"
 #include "lcd.h"
 #include "rs485_pair.h"
+
+#ifndef BOARD_SG_DRIVE
+#error "The RS485 station is for the SG PCB V2 only (env: tool-rs485-station-v2)"
+#endif
 
 namespace {
 

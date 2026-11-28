@@ -25,6 +25,7 @@
 #include "drive/drive.h"
 #include "boards/board.h"
 #include "definitions.h"
+#include "ui_safe.h"
 #if BOARD_SELFTEST
 #include "selftest.h"
 #endif
@@ -167,6 +168,24 @@ lv_obj_t* label(const lv_font_t* font, lv_color_t color, const char* text = "") 
     return l;
 }
 
+// Width that fits a row from y to y + h between the rounded corners, keeping at least
+// minSide px from each side edge (V2, square corners: always LCD_WIDTH - 2 * minSide)
+lv_coord_t safeWidth(lv_coord_t y, lv_coord_t h, lv_coord_t minSide) {
+    return LCD_WIDTH - 2 * max<lv_coord_t>(minSide, ui_row_inset(y, h) + 3);
+}
+
+// Text centred near the top edge (offset from the top) or the bottom edge (offset from the
+// bottom): as wide as the rounded corners allow there, wrapped rather than cut off.
+lv_obj_t* edgeText(lv_obj_t* l, bool bottom, lv_coord_t offset) {
+    const lv_coord_t h = lv_font_get_line_height(lv_obj_get_style_text_font(l, 0));
+    const lv_coord_t y = bottom ? LCD_HEIGHT - offset - h : offset;
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, safeWidth(y, h, 6));
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(l, bottom ? LV_ALIGN_BOTTOM_MID : LV_ALIGN_TOP_MID, 0, bottom ? -offset : offset);
+    return l;
+}
+
 void setText(lv_obj_t* l, const char* text) {
     if(strcmp(lv_label_get_text(l), text) != 0) lv_label_set_text(l, text);
 }
@@ -273,9 +292,7 @@ void setCarousel(int sel, const char* const* names) {
 }
 
 lv_obj_t* hint(const char* text) {
-    lv_obj_t* l = label(FONT_XS, GRAY, text);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -6);
-    return l;
+    return edgeText(label(FONT_XS, GRAY, text), true, 6);
 }
 
 // Places `unit` so its baseline lines up with the baseline of `value`.
@@ -622,7 +639,7 @@ void buildMenu(int menuNum) {
     w.header = label(FONT_XS, GRAY);
     lv_obj_set_width(w.header, 110);
     lv_obj_set_style_text_align(w.header, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(w.header, LV_ALIGN_TOP_RIGHT, -26, 8);   // clear of the rounded corner
+    lv_obj_align(w.header, LV_ALIGN_TOP_RIGHT, -max<lv_coord_t>(26, ui_row_inset(8, 14) + 4), 8);   // clear of the rounded corner
 
     wheelMenu = menuNum;
     wheelSel = -1;
@@ -634,7 +651,7 @@ void buildValue(int menuNum, int idx) {
     const menuEntry& item = menu_by_num(menuNum)[idx];
 
     if(menuNum == 1 && idx == CALIBRATE) {
-        lv_obj_align(label(FONT_XL, WHITE, "Calibrate"), LV_ALIGN_TOP_MID, 0, 10);
+        edgeText(label(FONT_XL, WHITE, "Calibrate"), false, 10);
         const bool ok = pdata_calibration_valid();
         lv_obj_t* status = label(FONT_S, ok ? GREEN : YELLOW, ok ? "Calibrated for this drive" : "Not calibrated yet");
         lv_obj_align(status, LV_ALIGN_TOP_MID, 0, 42);
@@ -721,11 +738,11 @@ void buildValue(int menuNum, int idx) {
             lv_obj_set_pos(p, VAL_X, TOP + row * ROW_H);
         }
 #endif
-        segments(LCD_HEIGHT - 6 - 32, WIDE, 32, item.maxValue - item.minValue + 1, item.options, FONT_S);
+        segments(LCD_HEIGHT - 6 - 32, safeWidth(LCD_HEIGHT - 6 - 32, 32, 10), 32, item.maxValue - item.minValue + 1, item.options, FONT_S);
         return;
     }
 
-    lv_obj_align(label(FONT_L, WHITE, item.name), LV_ALIGN_TOP_MID, 0, 8);
+    edgeText(label(FONT_L, WHITE, item.name), false, 8);
 
     if(item.options) {
         const int count = item.maxValue - item.minValue + 1;
@@ -827,7 +844,7 @@ void build(Screen s, int key) {
             break;
         }
         case SCR_CAL:
-            lv_obj_align(label(FONT_XL, WHITE, "Calibrating.."), LV_ALIGN_TOP_MID, 0, 4);
+            edgeText(label(FONT_XL, WHITE, "Calibrating.."), false, 4);
             w.big = label(FONT_BIG, WHITE);
             lv_obj_set_pos(w.big, 12, 44 + UI_DY);
             w.side = label(FONT_XL, WHITE);
@@ -836,7 +853,7 @@ void build(Screen s, int key) {
             footer("Drive", "Step");
             break;
         case SCR_CAL_PROMPT: {
-            lv_obj_align(label(FONT_L, YELLOW, "Calibration needed"), LV_ALIGN_TOP_MID, 0, 6);
+            edgeText(label(FONT_L, YELLOW, "Calibration needed"), false, 6);
             char text[120];
             snprintf(text, sizeof(text), "NOTE: GRINDER WILL SPIN AT VARIOUS RPM, CALIBRATION TAKES %lu SECONDS, PROCEED?",
                      (unsigned long)drive_calibration_seconds());
@@ -845,8 +862,7 @@ void build(Screen s, int key) {
             lv_obj_set_width(body, WIDE);
             lv_obj_set_style_text_align(body, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 40);
-            lv_obj_t* hint = label(FONT_S, GRAY, "Long press encoder = YES     START = not now");
-            lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -8);
+            edgeText(label(FONT_S, GRAY, "Long press encoder = YES     START = not now"), true, 8);
             break;
         }
         case SCR_MENU:
@@ -1221,6 +1237,7 @@ void display_init() {
     lv_obj_set_style_radius(errorBar, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_hor(errorBar, 14, 0);
     lv_obj_set_style_pad_ver(errorBar, 4, 0);
+    lv_obj_set_style_max_width(errorBar, safeWidth(3, lv_font_get_line_height(FONT_M) + 12, 6), 0);
     lv_obj_align(errorBar, LV_ALIGN_TOP_MID, 0, 3);
     lv_obj_add_flag(errorBar, LV_OBJ_FLAG_HIDDEN);
 

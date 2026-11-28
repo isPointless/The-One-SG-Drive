@@ -3,8 +3,19 @@
 **New controller, or want to update its firmware? → [How to install](README.md#how-to-install)**
 (or go straight to the [installer](https://ispointless.github.io/The-One-SG-Drive/)).
 
-> ⚠ This is a hobby project, not a commercial product. Use it at your own risk. Most settings
-> directly change how the motor runs. Change them with care.
+> ⚠ **Use at your own risk.** Most settings directly change how the motor runs. Change them with
+> care.
+>
+> **Disclaimer of liability.** The boards, their designs and this firmware are provided "as is",
+> without warranty of any kind, express or implied, including but not limited to the warranties of
+> merchantability, fitness for a particular purpose and non-infringement. To the maximum extent
+> permitted by applicable law, the designers, makers, contributors and distributors of these boards
+> and this firmware shall in no event be liable for any claim, damage or other liability, whether
+> direct, indirect, incidental, special, exemplary or consequential, including but not limited to
+> damage to grinders, servo drives, motors or other property, personal injury, or loss of use,
+> arising out of or in connection with the installation, use or inability to use them, even if
+> advised of the possibility of such damage. Installing and using them is entirely at your own risk
+> and responsibility.
 
 **Contents:** [Installation](#hardware-installation) · [First start](#first-start) ·
 [Controls](#controls) · [Main screen](#main-screen) · [Grinding and purge](#grinding-and-purge) ·
@@ -13,20 +24,22 @@
 
 ## Hardware installation
 
-These steps are for **The One (SG PCB V2)**. The **original SG98 remote (V1)** is installed as
-before: 24 V and the RS485 cable on its screw terminals. Everything else in this manual applies to
-both, with one small difference on the V1: only **START** wakes it from sleep.
+The installation differs per board. Everything after this section applies to both, with one small
+difference on the V1: only **START** wakes it from sleep.
 
+### Original SG98 remote (SG PCB V1)
 
 1. **Switch off the servo drive**, the grinder's power supply box.
 2. **Mount the controller** with the supplied screws, thumb screws and spacer.
-3. **Unplug the drive cable** from the original remote control box, and plug it into the
-   controller's **USB-C port at the end, next to the START button**. The controller is powered
-   through this cable, so it needs no separate power supply.
-4. **Switch the drive back on.** The controller starts by itself (the order doesn't matter).
+3. **Confirm your drive's wiring**, then **connect the M12 connector** (4-pin) to the back of
+   the controller.
+4. **Turn on the controller and the drive.**
 
-The other USB-C port, on the long side under the display, is only for
-[updating the firmware](#updating-the-firmware) from a computer.
+The USB-C port is only for [updating the firmware](#updating-the-firmware) from a computer.
+
+### The One (SG PCB V2)
+
+TBD.
 
 ## First start
 
@@ -254,7 +267,8 @@ computer into the USB-C port on the long side, under the display (V1: its only U
 Coming from the original V1 firmware? Its settings are stored differently, so the first start
 after the update uses the default settings: set your drive type and calibrate again.
 
-**Your settings** (calibration, scale, preferences) are kept, unless the new firmware stores settings
-differently. The installer page shows the **settings version** of the new firmware. Compare it with
-*Menu → About* on your controller. If it differs, the controller starts with default settings after
-the update, so note your favourite settings first and recalibrate afterwards.
+**Erase the board** when you update from a different or previous firmware version: the installer
+ticks *Erase device* for you. That clears your settings, calibration and saved scale, so note your
+favourite settings first, then set the drive type, calibrate and connect the scale again afterwards
+(a V2 board also runs its self-test again). Untick it only to re-install firmware with the same
+**settings version** (shown on the installer page and in *Menu → About*) and keep your settings.

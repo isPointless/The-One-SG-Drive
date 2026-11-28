@@ -69,6 +69,7 @@
   }
   ol.steps b { display: block; }
   img.port { display: block; width: 100%; max-width: 520px; height: auto; margin: 12px 0 4px; }
+  img.port-v1 { max-width: 300px; }
   .boards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
   @media (max-width: 560px) { .boards { grid-template-columns: 1fr; } }
   .board {
@@ -77,6 +78,7 @@
   }
   .board input { position: absolute; opacity: 0; pointer-events: none; }
   .board b { display: block; font-size: 16px; }
+  .board img { display: block; width: 100%; height: 110px; object-fit: contain; margin: 0 0 10px; }
   .board span { display: block; color: var(--muted); font-size: 14px; margin-top: 4px; }
   .board:has(input:checked) { border-color: var(--accent); }
   .board:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -120,12 +122,14 @@
       <li><b>Which controller do you have?</b>
         <div class="boards" role="radiogroup" aria-label="Controller board">
           <label class="board"><input type="radio" name="board" value="v2">
+            <img src="board-v2.svg" alt="" width="260" height="110">
             <b>The One (SG PCB V2)</b>
-            <span>Printed housing with the display, a knob and the START button side by side. Two USB-C ports.</span>
+            <span>Display, knob and START button side by side on one face. Two USB-C ports.</span>
           </label>
           <label class="board"><input type="radio" name="board" value="v1">
+            <img src="board-v1.svg" alt="" width="260" height="110">
             <b>Original SG98 remote (SG PCB V1)</b>
-            <span>The first controller: screw terminals for 24 V and the RS485 cable, and one USB-C port.</span>
+            <span>The first controller, a side-clamp box for the SG98: display and START button on the front, the knob on the side. A 4-pin M12 connector at the back, one USB-C port underneath.</span>
           </label>
         </div>
       </li>
@@ -134,10 +138,11 @@
         <span data-board="none" class="pick-first">Choose your controller above first.</span>
         <span data-board="v2">Use a USB-C data cable in the port on the long side, right under the display. (The other USB-C port, at the end, is the cable to the grinder's drive - not for the computer.)
           <img class="port" src="usb-port.svg" alt="Front view of the controller: plug the USB-C cable into the long side, right under the display" width="600" height="250"></span>
-        <span data-board="v1">Use a USB-C data cable in the controller's USB-C port (it has only one).</span>
+        <span data-board="v1">Use a USB-C data cable in the controller's only USB-C port: underneath, right below the knob.
+          <img class="port port-v1" src="usb-port-v1.svg" alt="The original SG98 remote seen from below: plug the USB-C cable into the port underneath, right below the knob" width="320" height="320"></span>
       </li>
       <li><b>Click Install and pick the board</b>Your browser shows a list of devices. Choose the one called <code>USB JTAG/serial debug unit</code> (Windows may show <code>USB Serial Device (COMx)</code>) and click <i>Connect</i>.</li>
-      <li><b>Confirm and wait about a minute</b>Don't unplug while it's installing. The board restarts by itself when it's done.<span data-board="v2"> A brand-new board runs its self-test first.</span></li>
+      <li><b>Leave <i>Erase device</i> ticked, then wait about a minute</b>The installer asks whether to erase the board: it is ticked for you (see below). Don't unplug while it's installing. The board restarts by itself when it's done.<span data-board="v2"> A brand-new board runs its self-test first.</span></li>
     </ol>
   </section>
 
@@ -152,11 +157,13 @@
       <span class="version" id="version"></span>
     </div>
     <div class="note" data-board="v1 v2">
-      <b>Updating a board you already use?</b> Compare the settings version below with
-      <i>Menu &gt; About</i> on your board. If it is the same, your settings, calibration and saved
-      scale are kept. If it is different, this firmware stores settings differently and resets them
-      to defaults on its first start - note anything you want to set again first.<br>
-      For a brand-new board (or to start completely fresh) tick <i>Erase device</i> when asked.
+      <b>Erase the board if you're updating from a different or previous firmware version.</b>
+      That's why <i>Erase device</i> is ticked for you: it clears old stored data that the new
+      firmware could trip over. It also clears your settings, calibration and saved scale, so note
+      your favourite settings first. Afterwards, set the drive type, calibrate and connect the scale
+      again.<span data-board="v2"> A V2 board also runs its self-test again after an erase.</span><br>
+      Only untick it when you re-install firmware with the same settings version as
+      <i>Menu &gt; About</i> on your board (version shown below) and want to keep your settings.
       <div class="version" id="settings" style="margin-top:6px"></div>
     </div>
   </section>
@@ -184,6 +191,19 @@
   </footer>
 </main>
 <script>
+  // "Erase device" ticked by default. ESP Web Tools (pinned 10.4.0) always draws that checkbox
+  // unticked, with no manifest option for it, so tick each new one as soon as its dialog shows it.
+  // The user can still untick it. If a later ESP Web Tools changes its dialog, this just finds no
+  // checkbox and the page text still tells the user to tick it.
+  setInterval(() => {
+    const dialog = document.querySelector("ewt-install-dialog");
+    const box = dialog && dialog.shadowRoot && dialog.shadowRoot.querySelector("ew-checkbox");
+    if (box && !box.dataset.defaultTicked) {
+      box.dataset.defaultTicked = "1";
+      box.checked = true;
+    }
+  }, 150);
+
   // One firmware per board: the choice picks manifest-<board>.json (made by tools/web_flasher.py)
   const installer = document.getElementById("installer");
 
