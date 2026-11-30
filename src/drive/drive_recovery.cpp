@@ -57,9 +57,11 @@ constexpr uint32_t JMC_BAUDS[] = {9600, 115200, 19200, 38400, 57600, 4800, 2400,
 constexpr uint32_t TSE_BAUDS[] = {9600, 19200, 38400, 57600, 115200};   // DanielC's TSE choices
 
 struct Framing { uint32_t config; const char* name; bool parity; };
-// We send 1 stop bit: a drive set to 2 stop bits takes that fine (the normal JMC link does exactly
-// this against the factory setting), so 8N1 covers both no-parity settings.
-constexpr Framing JMC_FRAMINGS[] = {{SERIAL_8N1, "8N1", false}, {SERIAL_8E1, "8E1", true}, {SERIAL_8O1, "8O1", true}};
+// 8N2 first: the drive's factory framing (P00-24.1 = 0: no parity, 2 stop bits), and 2 stop bits
+// suit a drive set to 1 as well. 8N1 after it: the normal JMC link runs 8N1 against the factory
+// setting at 9600, but at 115200 parameter reads stayed silent in a field report (v1.1.3).
+constexpr Framing JMC_FRAMINGS[] = {{SERIAL_8N2, "8N2", false}, {SERIAL_8N1, "8N1", false},
+                                    {SERIAL_8E1, "8E1", true}, {SERIAL_8O1, "8O1", true}};
 constexpr Framing TSE_FRAMINGS[] = {{SERIAL_8N2, "8N2", false}};   // PA73 is not touched by DanielC
 
 // Manual table index of a baud rate, -1 if not in it
@@ -126,7 +128,7 @@ void uiInit(const char* title) {
     titleL = row(&lv_font_montserrat_20, lv_color_white(), top, 24);
     lv_label_set_text(titleL, title);
     bodyL = row(&lv_font_montserrat_16, lv_color_white(), top + 32, LCD_HEIGHT / 2);
-    detailL = row(&lv_font_montserrat_14, lv_color_hex(0xC8C8C8), 0, 20);
+    detailL = row(&lv_font_montserrat_12, lv_color_hex(0xC8C8C8), 0, 20);   // up to 4 lines
 
     const lv_coord_t hintH = lv_font_get_line_height(&lv_font_montserrat_12);
     const lv_coord_t hintY = LCD_HEIGHT - (LCD_CORNER_R > 0 ? 14 : 4) - hintH;
@@ -310,6 +312,7 @@ Found scan(bool jmc) {
 // What was written, for the result screen
 enum WriteState { NOT_WRITTEN, WRITTEN, ALREADY_IN };
 WriteState writeState = NOT_WRITTEN;
+Answer writeAck = NONE;   // the drive's answer to the (last) setting write
 
 // Write the 9600 setting, find out where the drive answers, store it there (JMC).
 // P00-24 takes effect at once per the manual, but DanielC's tool says "power cycle the drive",
@@ -336,8 +339,12 @@ Outcome apply(bool jmc, const Found& f, uint16_t target) {
     snprintf(detail, sizeof(detail), "Register %u: 0x%04X -> 0x%04X", f.reg, f.raw, target);
     show("Setting the drive to 9600 baud...", detail);
 
+    // The bus at the drive's rate and framing, in step (a first request after a switch can get lost)
+    openBus(f.baud, f.framing.config);
+    present(jmc, f.reg);
     writeState = WRITTEN;
     const Answer w = writeReg(f.reg, target);
+    writeAck = w;
     Serial.printf("recovery: write %u = 0x%04X: %s\n", f.reg, target, w == VALUE ? "ack" : w == EXCEPTION ? "exception" : "no reply");
     if(w == EXCEPTION) return REFUSED;
     // No reply is no verdict: the drive may have switched before answering (immediate effect),
@@ -348,11 +355,14 @@ Outcome apply(bool jmc, const Found& f, uint16_t target) {
     bool oldException = false;
     do {
         pumpFor(100);
-        openBus(TARGET_BAUD, normal.config);
-        if(present(jmc, f.reg)) {
-            Serial.printf("recovery: answers at 9600 now\n");
-            if(jmc) jmcStore(TARGET_BAUD, normal.config);
-            return RECOVERED;
+        for(int fi = 0; fi < (jmc ? 2 : 1); fi++) {   // JMC: 8N2, 8N1
+            const Framing& fr = jmc ? JMC_FRAMINGS[fi] : normal;
+            openBus(TARGET_BAUD, fr.config);
+            if(present(jmc, f.reg)) {
+                Serial.printf("recovery: answers at 9600 %s now\n", fr.name);
+                if(jmc) jmcStore(TARGET_BAUD, fr.config);
+                return RECOVERED;
+            }
         }
         openBus(f.baud, f.framing.config);
         const Answer r = readSetting(f.reg);
@@ -459,12 +469,52 @@ void saveNote(uint16_t value, uint16_t mask, uint32_t baud) {
     p.end();
 }
 
+// Diagnosis on the result screen (no serial needed): at the rate the drive was found, a P01 parameter
+// and P00-24, read with 2 and with 1 stop bit. Shows whether parameter reads fail at that rate in
+// general, only P00-24, or only with one framing.
+constexpr uint16_t JMC_REG_P0101 = 0x2101;
+struct DiagRow { const char* framing = ""; uint32_t config = 0; int p0101 = -1, p0024 = -1; };   // -1 none, -2 error frame
+struct Diag { int rows = 0; DiagRow row[2]; } diag;
+
+int diagRead(uint16_t reg) {
+    const Answer a = readSetting(reg);
+    return a == VALUE ? (int)lastRead[0] : a == EXCEPTION ? -2 : -1;
+}
+
+void runDiag(const Found& f) {
+    diag = Diag();
+    const Framing* list = f.framing.parity ? &f.framing : JMC_FRAMINGS;   // parity: that framing only
+    const int n = f.framing.parity ? 1 : 2;
+    for(int i = 0; i < n; i++) {
+        DiagRow& r = diag.row[diag.rows++];
+        r.framing = list[i].name;
+        r.config = list[i].config;
+        openBus(f.baud, list[i].config);
+        present(true, 0);
+        r.p0101 = diagRead(JMC_REG_P0101);
+        r.p0024 = diagRead(JMC_REG_COMM);
+        Serial.printf("recovery: diag %lu %s: P01-01 %d, P00-24 %d\n", (unsigned long)f.baud, r.framing, r.p0101, r.p0024);
+    }
+}
+
 Outcome recoverJmc(Found& first, uint16_t& target) {
     first = scan(true);
     if(!first.found) return NOT_FOUND;
     if(first.baud == TARGET_BAUD && !first.framing.parity) return ALREADY_OK;
 
     Found f = first;
+    runDiag(f);
+    if(!f.rawValid) {   // P00-24 answers with the other framing: use that one from here on
+        for(int i = 0; i < diag.rows; i++) {
+            if(diag.row[i].p0024 < 0) continue;
+            f.rawValid = first.rawValid = true;
+            f.raw = first.raw = (uint16_t)diag.row[i].p0024;
+            f.reg = first.reg = JMC_REG_COMM;
+            for(const Framing& fr : JMC_FRAMINGS) if(fr.config == diag.row[i].config) f.framing = first.framing = fr;
+            Serial.printf("recovery: P00-24 = 0x%04X with %s\n", f.raw, f.framing.name);
+            break;
+        }
+    }
     uint16_t base = f.raw;   // the word whose baud digit(s) get the 9600 code
     uint16_t mask = 0x000F;
     int offset = DEFAULT_OFFSET;
@@ -528,7 +578,7 @@ Outcome recoverJmc(Found& first, uint16_t& target) {
         f = scan(true);
         if(!f.found) return LOST;
         if(f.baud == TARGET_BAUD && !f.framing.parity) {
-            jmcStore(TARGET_BAUD, JMC_FRAMINGS[0].config);
+            jmcStore(TARGET_BAUD, f.framing.config);
             return RECOVERED;
         }
         Serial.printf("recovery: it went to %lu baud %s\n", (unsigned long)f.baud, f.framing.name);
@@ -663,6 +713,8 @@ void drive_recovery_run() {
     motor_setRPM = 0;
     modbus_wait_idle();
     uiInit("Drive recovery");
+    diag = Diag();
+    writeAck = NONE;
     lv_label_set_text(hintL, "Please wait...");
     Serial.printf("recovery: %s drive\n", jmc ? "JMC" : "TSE");
 
@@ -724,19 +776,31 @@ void drive_recovery_run() {
     char was[16] = "unreadable", wrote[16] = "";
     if(f.rawValid) fmtValue(was, sizeof(was), f.raw);
     fmtValue(wrote, sizeof(wrote), target);
-    // TSE: PA72 is written at its EEPROM address, so a write that took is saved
-    const char* saved = !jmc || storeState == STORE_OK ? "saved" : "NOT saved";
-    char detail[160] = "";
+    // The write's own answer and the Save's, each on its own (TSE: PA72 is at its EEPROM address,
+    // no Save). Then the JMC stop-bit diagnosis, one line per framing.
+    const char* ack = writeAck == VALUE ? "ack" : writeAck == EXCEPTION ? "refused" : "no reply";
+    const char* save = !jmc ? "" : storeState == STORE_OK ? ", Save: ok" : storeState == STORE_FAIL ? ", Save: FAILED" : ", Save: -";
+    char detail[200] = "";
     if(f.found) {
-        int n = snprintf(detail, sizeof(detail), "Found at: %lu baud, %s\n%s was: %s",
-                         (unsigned long)f.baud, f.framing.name, regName, was);
-        char* rest = detail + n;
-        const size_t left = sizeof(detail) - n;
-        if(writeState == NOT_WRITTEN) snprintf(rest, left, "\nNothing written");
-        else if(writeState == ALREADY_IN) snprintf(rest, left, "\nWaiting for drive restart, %s", saved);
-        else if(o == REFUSED) snprintf(rest, left, "\nTried: %s (refused)", wrote);
-        else if(o == LOST) snprintf(rest, left, "\nWritten: %s, no answer after", wrote);
-        else snprintf(rest, left, "\nWritten: %s (9600 baud), %s", wrote, saved);
+        int n = snprintf(detail, sizeof(detail), "Found: %lu %s, %s was %s", (unsigned long)f.baud, f.framing.name,
+                         regName, was);
+        auto add = [&](const char* fmt, auto... v) {
+            if(n >= 0 && n < (int)sizeof(detail)) n += snprintf(detail + n, sizeof(detail) - n, fmt, v...);
+        };
+        if(writeState == NOT_WRITTEN) add("\nNothing written");
+        else if(writeState == ALREADY_IN) add("\nWaiting for drive restart%s", save);
+        else add("\nWrote %s: %s%s", wrote, ack, save);
+        auto val = [](char* buf, size_t len, int v) {
+            if(v == -1) snprintf(buf, len, "-");
+            else if(v == -2) snprintf(buf, len, "err");
+            else snprintf(buf, len, "0x%04X", v);
+        };
+        for(int i = 0; i < (jmc ? diag.rows : 0); i++) {
+            char a1[8], a2[8];
+            val(a1, sizeof(a1), diag.row[i].p0101);
+            val(a2, sizeof(a2), diag.row[i].p0024);
+            add("\n%s: P01-01 %s, P00-24 %s", diag.row[i].framing, a1, a2);
+        }
     }
     Serial.printf("recovery: result: %s\n%s\n", title, detail);
 
