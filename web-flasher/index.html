@@ -217,7 +217,8 @@
     fetch(manifest, { cache: "no-store" })
       .then((r) => r.json())
       .then((m) => {
-        document.getElementById("version").textContent = "Firmware " + m.version;
+        document.getElementById("version").textContent =
+          (m.release ? m.release + " \u00b7 " : "") + "build " + m.version;
         if(m.settings_version) {
           document.getElementById("settings").textContent = "Settings version of this firmware: v" + m.settings_version;
         }

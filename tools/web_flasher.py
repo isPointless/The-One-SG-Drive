@@ -31,6 +31,7 @@ Then publish the web-flasher/ folder (GitHub Pages or any HTTPS host), or test i
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -70,6 +71,21 @@ def settings_version():
     return match.group(1) if match else "unknown"
 
 
+def release_version():
+    """Release tag shown on the page: the pushed tag in CI (v1.1.3), else from git: the tag on this
+    commit, or the last tag plus how far past it (v1.1.3-2-gab1081b), or "development build"."""
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF_NAME"):
+        return os.environ["GITHUB_REF_NAME"]
+    for args in (["--exact-match"], []):
+        try:
+            out = subprocess.run(["git", "describe", "--tags"] + args, cwd=ROOT, capture_output=True, text=True)
+        except OSError:
+            break
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    return "development build"
+
+
 def build_id(env):
     header = ROOT / ".pio" / "build" / env / "generated" / "build_id.h"
     match = re.search(r'FW_BUILD_ID "([0-9a-f]+)"', header.read_text()) if header.exists() else None
@@ -96,6 +112,7 @@ def main():
     for old in WEB.glob("manifest*.json"):
         old.unlink()
     settings = settings_version()
+    release = release_version()
 
     for key, (env, name) in BOARDS.items():
         (out / key).mkdir(parents=True)
@@ -107,6 +124,7 @@ def main():
         manifest = {
             "name": name,
             "version": version,
+            "release": release,                   # release tag, shown on the page (ESP Web Tools ignores it)
             "settings_version": settings,         # shown on the page (ESP Web Tools ignores it)
             "new_install_prompt_erase": True,     # fresh board: offer a full erase
             "new_install_improv_wait_time": 0,    # no Wi-Fi provisioning on this device
@@ -116,7 +134,7 @@ def main():
             }],
         }
         (WEB / f"manifest-{key}.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        print(f"{key}: firmware {version}, settings v{settings} ({total / 1024:.0f} KB) -> manifest-{key}.json")
+        print(f"{key}: {release}, firmware {version}, settings v{settings} ({total / 1024:.0f} KB) -> manifest-{key}.json")
 
 
 if __name__ == "__main__":
