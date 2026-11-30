@@ -1,13 +1,28 @@
-// Drive HAL: one table entry per servo drive family.
+// Drive HAL: one shared connection engine (drive.cpp), one description per servo drive family.
 //
-// A backend implements init/tick/off/sleep/reset and works on the shared motor_* variables:
+// Every drive goes through the same lifecycle, run by the engine, never blocking the main loop:
+//   FIND   one READ every RECONNECT_INTERVAL until the drive answers. Nothing is written to a
+//          drive before that: not to a missing one, and not to one of another type (the boxes are
+//          wired for one drive each). Error frames to the probe = another drive type (error 9);
+//          so is a failed identity check (TSE model, JMC torque limits - an RT reads 0 everywhere).
+//   SETUP  the drive's own steps, one request at a time: identify it, put it in a safe state,
+//          check and write the configuration. A step can fail with an error (7, 9, 10).
+//   RUN    each pass: first whatever write the drive still needs for the current command
+//          (nextWrite), otherwise telemetry (nextPoll). At 0 rpm nextWrite gives the stop writes
+//          first; they repeat until acknowledged.
+//   LOST   back to FIND (error 2): after DISCONNECTED_AFTER without any answer, or - for a
+//          "strict" drive - after the first request that got no valid answer.
+// Blocking calls (writeConfirm & co.) are only used by off / sleep / reset / lost.
+//
+// A backend fills in a DriveBackend with its register map, its pieces of that lifecycle and the
+// shared motor_* variables it produces:
 //   motor_setRPM        (in)  requested speed, signed, 0 = stop
 //   motor_currentRPM    (out) measured speed
 //   motor_currentTorque (out) measured load, magnitude, drive units
-//   commStatus / currentStatus / newData (out)
+//   currentStatus / newData (out); commStatus is the engine's
 //
-// To add a drive: copy drive_tse.cpp, fill in the registers, add a DriveType and
-// a line in the DRIVES table in drive.cpp, and add its name to OPT_DRIVE in main.cpp.
+// To add a drive: copy drive_tse.cpp, fill in the registers and steps, add a DriveType and a line
+// in the DRIVES table in drive.cpp, and add its name to OPT_DRIVE in main.cpp.
 #pragma once
 #include <Arduino.h>
 #include "modbus.h"
@@ -19,6 +34,43 @@ enum DriveType : uint8_t { DRIVE_TSE = 0, DRIVE_JMC = 1, DRIVE_RT = 2, DRIVE_TYP
 enum COMM_STATUS { COMM_DISCONNECTED, COMM_CONNECTED, COMM_INVALID_STATUS };
 enum SYSTEM_STATUS { MOTOR_NOT_CONNECTED, MOTOR_NOT_READY, MOTOR_READY, MOTOR_ENABLED, MOTOR_FAULT, MOTOR_INVALID };
 
+// One Modbus request
+struct Request {
+    enum Op : uint8_t { NONE, READ, WRITE, WRITE2 };
+    Op op = NONE;
+    uint16_t reg = 0;
+    uint16_t count = 1;          // READ: number of registers
+    int16_t v1 = 0, v2 = 0;      // WRITE: v1; WRITE2: v1, v2 (two consecutive registers)
+    bool is(Op o, uint16_t r) const { return op == o && reg == r; }
+};
+inline Request rd(uint16_t reg, uint16_t count = 1) { Request q; q.op = Request::READ; q.reg = reg; q.count = count; return q; }
+inline Request wr(uint16_t reg, int16_t v) { Request q; q.op = Request::WRITE; q.reg = reg; q.v1 = v; return q; }
+inline Request wr2(uint16_t reg, int16_t a, int16_t b) { Request q; q.op = Request::WRITE2; q.reg = reg; q.count = 2; q.v1 = a; q.v2 = b; return q; }
+constexpr Request NO_REQUEST{};
+
+// How a request ended: a valid answer (READ: values in lastRead[]), an error frame, or nothing
+// (silence, a damaged frame, or discarded because a stop went first).
+enum class Reply : uint8_t { OK, EXCEPTION, NONE };
+
+// Probe answer
+enum class Ident : uint8_t { FOUND, WRONG_TYPE, UNKNOWN };
+
+// What follows a setup step
+constexpr uint8_t LINK_LOST = 0xFF;   // Step::fail(LINK_LOST): no error of its own, "lost" (1 / 2)
+
+// NVS flag: JMC P06-00 checked (once per drive). Cleared when the drive type changes: another drive,
+// or a check that ran against the wrong drive (an RT answers the JMC reads and writes).
+constexpr const char* JMC_P0600_FLAG = "jmcP0600";
+struct Step {
+    enum Kind : uint8_t { NEXT, GOTO, DONE, FAIL };
+    Kind kind;
+    uint8_t value;   // GOTO: step number; FAIL: error to show (0 = none)
+    static Step next() { return {NEXT, 0}; }
+    static Step go(uint8_t step) { return {GOTO, step}; }
+    static Step done() { return {DONE, 0}; }
+    static Step fail(uint8_t error) { return {FAIL, error}; }
+};
+
 struct DriveBackend {
     const char* name;
     BusProfile bus;
@@ -27,15 +79,35 @@ struct DriveBackend {
     int16_t torquePercentNum;    // shown torque % = torquePercentNum * motor_currentTorque / menu torque
     bool supportsRamp;           // shows the "Motor ramp" menu item
     bool supportsAccel;          // shows the "Motor acceleration" menu item
-    void (*init)();
-    bool (*tick)();              // called every loop, returns true when a reply was processed
-    bool (*off)();               // blocking stop
-    void (*sleep)();             // before deep sleep
-    void (*reset)();             // "Reset default"
     int8_t normalDirection;      // sign of a "Normal" (forward grind) speed command on this drive
     // GbW starting values for the grinder this drive comes on, until learned from shots
     int16_t gbwMgPerRev;         // bulk grams per revolution (mg)
     int16_t gbwSlowMg;           // "GbW Slow mg" default
+
+    // ---- lifecycle pieces (see the top of this file) ----
+    bool strict;                 // true: the first request without a valid answer = link lost
+    uint16_t maxPollGapMs;       // while running, telemetry goes before writes after this long (0 = never)
+    void (*reset)();             // forget everything known about the drive (init, link lost)
+    // FIND
+    Request (*probe)(uint8_t attempt);              // READ only
+    Ident (*identify)(const Request& probe);        // probe answered: is it this drive?
+    // SETUP: steps 0 .. setupSteps - 1, then connected (a step can also end it early: DONE / FAIL)
+    uint8_t setupSteps;
+    Request (*setupRequest)(uint8_t step);          // NO_REQUEST = step skipped (NEXT)
+    Step (*setupReply)(uint8_t step, const Request& q, Reply r);
+    void (*connected)();                            // setup done (commStatus is CONNECTED now)
+    // RUN
+    bool (*mayRun)();                               // false: motor_setRPM is forced to 0 (nullptr = always)
+    void (*runStart)();                             // a run begins (motor_setRPM was 0); nullptr = nothing
+    Request (*nextWrite)(int16_t driveRpm);         // next write for this command, NO_REQUEST = all in place
+    void (*written)(const Request& q, Reply r);     // a write ended (r = OK: the drive has it now)
+    Request (*nextPoll)();                          // telemetry
+    uint8_t (*polled)(const Request& q, Reply r);   // its answer; != 0 = error, link lost (strict drives)
+    // Blocking, only while connected
+    bool (*off)();                                  // stop, servo off
+    void (*sleep)();                                // before deep sleep (after off); nullptr = nothing
+    void (*factoryReset)();                         // "Reset default"; nullptr = nothing
+    void (*lost)();                                 // link lost: best-effort stop (nullptr = nothing)
 };
 
 extern const DriveBackend DRIVE_BACKEND_TSE;
@@ -53,7 +125,7 @@ extern COMM_STATUS commStatus;
 extern SYSTEM_STATUS currentStatus;
 
 void motor_init(DriveType type);  // selects the backend and opens the bus
-bool do_comm();
+bool do_comm();                    // engine: call every loop; true when an answer was processed
 bool motorOff();
 void motorSleep();
 void motorReset();
@@ -62,6 +134,7 @@ bool Calibrate();                  // call continuously while CALIBRATING; true 
 const DriveBackend& drive();
 DriveType drive_type();
 const DriveBackend& drive_backend(DriveType type);
+bool drive_running_state();                // grinding / purging / GbW / calibrating: fast telemetry
 // Direction: the firmware works in "user" rpm (positive = grind direction). The backends
 // convert with these, so the drive's own direction parameters are never touched.
 int8_t drive_direction();                  // +1 / -1: drive normal direction x menu setting

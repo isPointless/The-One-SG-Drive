@@ -124,8 +124,7 @@ int16_t handleException() {
     if(response[1] < 0x80 || response[1] > 0x90) return 0;
     const uint16_t crc = response[3] | (response[4] << 8);
     if(crc != modbus_crc16(response, 3)) return 0;
-    errorCode = response[2];
-    error = 3;
+    errorCode = response[2];   // what to make of it is up to the drive backend (some expect them)
     if(commCounter > 0) commCounter--;
     DBG("modbus exception %u\n", errorCode);
     return MODBUS_EXCEPTION;
@@ -181,6 +180,10 @@ void modbus_end() {
 
 const BusProfile& modbus_profile() {
     return profile;
+}
+
+bool modbus_ready() {
+    return sendAllowed();
 }
 
 bool modbus_busy() {
@@ -325,11 +328,14 @@ bool writeMultipleConfirm(uint16_t reg_addr_start, uint16_t reg_count,
     return waitForReply() == (int16_t)reg_addr_start;
 }
 
-int16_t readReturn(uint16_t reg_addr, uint16_t reg_count) {
+bool readConfirm(uint16_t reg_addr, uint16_t reg_count) {
     waitSendAllowed();
-    if(!readRegister(reg_addr, reg_count)) return (int16_t)0xFFFF;
-    if(waitForReply() == (int16_t)reg_addr) return lastRead[0];
-    return (int16_t)0xFFFF;
+    if(!readRegister(reg_addr, reg_count)) return false;
+    return waitForReply() == (int16_t)reg_addr;
+}
+
+int16_t readReturn(uint16_t reg_addr, uint16_t reg_count) {
+    return readConfirm(reg_addr, reg_count) ? lastRead[0] : (int16_t)0xFFFF;
 }
 
 uint16_t modbus_crc16(const uint8_t* buf, int len) {

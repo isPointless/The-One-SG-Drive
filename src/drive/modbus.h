@@ -22,7 +22,8 @@
 #define FUNC_READ_HOLDING_REGISTERS 0x03
 #define FUNC_WRITE_SINGLE_REGISTER 0x06
 #define FUNC_WRITE_MULTIPLE_REGISTERS 0x10
-#define MODBUS_EXCEPTION 0x603F   // returned by receive() for an exception (error) frame
+#define MODBUS_EXCEPTION 0x603F   // returned by receive() for an exception (error) frame; code in errorCode.
+                                  // The bus layer sets no app error: the backend decides (error 3 or not)
 
 struct BusProfile {
     uint32_t baud;
@@ -37,6 +38,7 @@ void modbus_init(const BusProfile& profile);
 void modbus_end();          // UART off, DE held low (receive); used before deep sleep
 const BusProfile& modbus_profile();
 bool modbus_busy();         // a request is out and its reply (or timeout) is still pending
+bool modbus_ready();        // a new request may go out now (nothing pending, inter-frame gap over)
 void modbus_wait_idle();    // block until the current transaction has finished; its reply is discarded
 
 bool writeSingleRegister(uint16_t reg_addr, uint16_t value);
@@ -48,12 +50,15 @@ int16_t receive();
 bool writeConfirm(uint16_t reg_addr, uint16_t value);
 bool writeMultipleConfirm(uint16_t reg_addr_start, uint16_t reg_count,
                           uint16_t data1, uint16_t data2 = 0, uint16_t data3 = 0, uint16_t data4 = 0);
-int16_t readReturn(uint16_t reg_addr, uint16_t reg_count); // 0xFFFF (-1) on failure
+bool readConfirm(uint16_t reg_addr, uint16_t reg_count);    // true = valid reply, values in lastRead
+// First register, or 0xFFFF (-1) on failure - which is also a valid value: only for registers
+// that can't hold 0xFFFF, use readConfirm() otherwise
+int16_t readReturn(uint16_t reg_addr, uint16_t reg_count);
 
 uint16_t modbus_crc16(const uint8_t* buf, int length);
 
 extern uint16_t lastRead[];        // register values of the last reply
 extern uint8_t lastRequestType;    // 0 = write single, 100+n = read n registers, 200+n = write n registers
 extern uint16_t lastRegAddr;
-extern uint16_t errorCode;         // exception code of the last error frame
+extern uint16_t errorCode;         // exception code of the last error frame (shown with error 3)
 extern int16_t commCounter;        // requests sent minus replies received

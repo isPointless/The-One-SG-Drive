@@ -142,11 +142,13 @@ src/
   definitions.h        defaults and timing constants
   boards/              one header per PCB (pins, display orientation, encoder type)
   drive/
-    modbus.cpp         Modbus RTU over RS485
-    drive.cpp / .h     drive HAL: backend table, shared safety checks, calibration
-    drive_tse.cpp      TSE (new grinder)
-    drive_jmc.cpp      JMC (original SG98)
-    drive_rt.cpp       RT (original SG98)
+    modbus.cpp         Modbus RTU over RS485 (non-blocking, one request at a time)
+    drive.cpp / .h     drive HAL: connection engine (find - setup - run - lost, see drive.h),
+                       backend table, shared safety checks, calibration
+    drive_tse.cpp      TSE (new grinder)      } each: register map, probe, setup steps,
+    drive_jmc.cpp      JMC (original SG98)    } writes for a command, telemetry, stop
+    drive_rt.cpp       RT (original SG98)     }
+    drive_recovery.cpp "Drive recovery": finds a JMC / TSE set to another baud rate, sets 9600
 web-flasher/           browser flasher page (published by .github/workflows/flasher.yml)
 tools/                 build ID, flasher packaging, flasher drawing
 ```
@@ -161,8 +163,13 @@ Common changes:
 - **Display upside down**: flip `LCD_MIRROR_X` and `LCD_MIRROR_Y` in `boards/board_sg_drive.h`
 - **Encoder turns the wrong way**: `ENC_DIRECTION -1` in the board header
 - **New board**: copy `boards/board_sg_drive.h`, add it to `boards/board.h` and add an env
-- **New drive**: copy `drive/drive_tse.cpp`, add it to the `DRIVES` table in `drive.cpp`,
-  to `DriveType` in `drive.h` and to `OPT_DRIVE` in `main.cpp`
+- **New drive**: copy `drive/drive_tse.cpp` (register map at the top, then the lifecycle pieces
+  the engine in `drive.cpp` calls), add it to the `DRIVES` table in `drive.cpp`, to `DriveType` in
+  `drive.h` and to `OPT_DRIVE` in `main.cpp`. Nothing may be written before the probe (a read) is
+  answered: the boxes are wired for one drive each, a wrong "Drive type" must not write to it.
+  An answer alone doesn't prove the type: the RT answers every register it doesn't have with 0
+  and acknowledges writes to them, so check a value only the right drive can have before writing
+  (the JMC reads its torque limits, the TSE its model number).
 
 Changing `SETTINGS_VERSION` in `definitions.h` resets all stored settings on the next boot. The
 build ID shown in Menu > About is automatic (`tools/build_id.py`: a hash of the sources, config
@@ -222,3 +229,18 @@ The GPL allows selling boards with this firmware. Whoever sells them (including 
   port with PlatformIO (`pio run -e sg-drive-v2 -t upload`). Never lock the ESP32 (secure boot /
   flash encryption) on boards that are sold.
 - **Keep the license**: this LICENSE file and the copyright notices stay with every copy.
+
+## Not done yet (ideas for later)
+
+- **Drive-side stop on lost communication for RT and JMC.** TSE stops by itself when the controller
+  goes quiet (PA74 = 1, set at every connect). RT and JMC keep running at their last command until
+  the controller reconnects (the connect zeroes speed and torque first). Both drives may have a
+  comm-timeout parameter; it needs finding in the manuals and a test on each drive before use.
+- **JMC 0x1010 "Save".** The original firmware writes it on first use and the drive keeps the setup
+  from then on, so writes made while it is set end up in EEPROM. Whether that is a persistent
+  "save mode" or a one-off store command is unknown (no JMC here). The connect now reads every
+  setting back and only writes what differs, so a normal connect writes nothing.
+- **Engine rewrite check on hardware.** The drive code was restructured (one engine, a register map
+  per drive) and compared against the old code in a host simulation: same registers, same order,
+  except for telemetry timing. Worth one session per drive type on the bench.
+

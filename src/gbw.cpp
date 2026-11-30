@@ -413,6 +413,7 @@ void do_gbw() {
 
     // LED
     if(!gbw_started) ledAction(0);
-    if(gbw_started && !grindingComplete) ledAction(100 + 50.f * (float(currentWeight) / float(setWeight)));
+    if(gbw_started && !grindingComplete)   // 100..200 = 0..100 %: 50 % at the target (weight may be < 0 after a tare)
+        ledAction((uint8_t)constrain(100.f + 50.f * (float(currentWeight) / float(setWeight)), 100.f, 200.f));
     else if(grindingComplete) ledAction(1);
 }

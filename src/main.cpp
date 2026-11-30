@@ -7,6 +7,7 @@
 #include "main.h"
 #include "boards/board.h"
 #include "drive/drive.h"
+#include "drive/drive_recovery.h"
 #include "display.h"
 #include "gbw.h"
 #include "io.h"
@@ -19,6 +20,7 @@
 static const char* const OPT_ONOFF[] = {"Disabled", "Enabled"};
 static const char* const OPT_SAVE[] = {"Don't save", "Save"};
 static const char* const OPT_RESET[] = {"Back", "RESET"};
+static const char* const OPT_RECOVERY[] = {"Back", "Start"};
 static const char* const OPT_DRIVE[] = {"TSE", "JMC", "RT"};   // order = DriveType
 static const char* const OPT_DIRECTION[] = {"Normal", "Reversed"};
 static const char* const OPT_ACCEL[] = {"Slowest", "Slower", "Slow", "Normal", "Fast"};   // RT_ACCEL_LEVELS
@@ -87,6 +89,7 @@ menuEntry Menu4[NUM_MENU4_ITEMS] = {   // Advanced
     {"Motor acceleration",  default_rt_accel,         1,   RT_ACCEL_LEVELS, 1, "MOTORACCEL", "", OPT_ACCEL},
     {"Motor direction",     default_motor_direction,  0,   1,    1,    "MOTORDIR",   "",    OPT_DIRECTION},
     {"Drive type",          default_drive_type,       0,   DRIVE_TYPE_COUNT - 1, 1, "DRIVETYPE", "", OPT_DRIVE},
+    {"Drive recovery",      0,                        0,   1,    1,    "DRVRECOVER", "",    OPT_RECOVERY},
     {"Reset default",       0,                        0,   1,    1,    "RSTALL",     "",    OPT_RESET},
 };
 
@@ -129,6 +132,7 @@ int menu_size(int menuNum) {
 bool menu_item_visible(int menuNum, int idx) {
     if(menuNum == 4 && idx == SETMOTORRAMP) return drive().supportsRamp;
     if(menuNum == 4 && idx == SETMOTORACCEL) return drive().supportsAccel;
+    if(menuNum == 4 && idx == DRIVE_RECOVERY) return drive_recovery_supported(drive_type());
     return true;
 }
 
@@ -442,6 +446,15 @@ static void do_purge() {
     const unsigned long duration = Menu2[SETPURGETIME].value;
     const int16_t maxRpm = Menu4[SETMAX].value;
     uint8_t phase = 0;
+
+    // As grinding / GbW / calibration: no drive, no purge (a reconnect mid-purge must not spin up)
+    if(commStatus != COMM_CONNECTED) {
+        motor_setRPM = 0;
+        state = IDLE;
+        error = 101;   // "No drive connection" on the main screen
+        disp_updateRequired = true;
+        return;
+    }
 
     if(millis() - lastCall > 500) {   // first call in a while
         startTime = millis();

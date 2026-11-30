@@ -220,3 +220,12 @@ void pdata_set_calibration_valid(bool valid) {
     calDrive = valid ? Menu4[SETDRIVETYPE].value + 1 : 0;
     preferences.putShort("calDrive2", calDrive);
 }
+
+uint8_t pdata_get_flag(const char* key) {
+    return preferences.getUChar(key, 0);
+}
+
+void pdata_set_flag(const char* key, uint8_t value) {
+    if(preferences.getUChar(key, 0) != value) preferences.putUChar(key, value);
+}
+

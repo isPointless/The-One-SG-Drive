@@ -23,6 +23,9 @@ bool pdata_calibration_valid();
 float pdata_gbw_k();
 void pdata_set_gbw_k(float k);
 void pdata_set_calibration_valid(bool valid);
+// Small one-off markers (e.g. "JMC P06-00 checked"), 0 = not set. Key max 15 characters.
+uint8_t pdata_get_flag(const char* key);
+void pdata_set_flag(const char* key, uint8_t value);
 
 extern int16_t storedSetRPM;
 extern uint32_t storedSetWeight;

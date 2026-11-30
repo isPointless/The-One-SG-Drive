@@ -58,6 +58,7 @@ enum Menu4Items {     // Advanced
     SETMOTORACCEL,    // spin-up / stop ramp, 1..5 (4 = drive stock), only shown for drives that support it (RT)
     SETMOTORDIR,      // 0 = normal, 1 = reversed (sign of every speed command, not a drive register)
     SETDRIVETYPE,
+    DRIVE_RECOVERY,   // action: find a drive other firmware set to another baud rate (JMC, TSE only)
     RESET,
     NUM_MENU4_ITEMS
 };

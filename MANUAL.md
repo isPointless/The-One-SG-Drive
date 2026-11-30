@@ -223,7 +223,8 @@ to cancel. START in the list goes back.
 | Motor ramp | *JMC only:* drive stiffness, 0-12. Higher holds the speed tighter but can be louder. The drive needs a restart afterwards | 1 |
 | Motor acceleration | *RT only:* how fast the motor speeds up and stops. Normal = the drive's own setting; each step slower doubles the time, Fast halves it | Normal |
 | Motor direction | Normal / Reversed burr direction | Normal |
-| Drive type | TSE, JMC or RT. The controller restarts and asks for a new calibration | TSE (V1: JMC) |
+| Drive type | TSE, JMC or RT. Each box is wired for one drive type: select that type and connect the box only to that drive. The controller restarts and asks for a new calibration | TSE (V1: JMC) |
+| Drive recovery | *JMC and TSE only, only when no drive is connected:* for a drive that other firmware (e.g. SG98-SG64) set to another baud rate. It searches every baud rate, sets the drive back to 9600 and restarts the controller. If it says so, switch the grinder off and on afterwards | |
 | Reset default | *RESET*: all settings back to default (calibration included) and restart | |
 
 ## Messages
@@ -233,11 +234,11 @@ the others are cleared by pressing the knob once.
 
 | Message | What to do |
 |---|---|
-| Drive connection failed / Drive connection lost | Check the drive cable and that the drive is on. Check *Drive type* |
-| Wrong drive type selected? | Set the right drive in *Menu → Advanced → Drive type* |
+| Drive connection failed / Drive connection lost | Check the drive cable and that the drive is on. Check *Drive type*. Ran other firmware before? Try *Menu → Advanced → Drive recovery* |
+| Wrong drive type selected? | A drive answers, but not as the selected type. Set the right drive in *Menu → Advanced → Drive type* |
 | Drive fault: 0x.. | The drive reports an alarm (the code is the drive's alarm number). Check the drive, then switch it off and on |
 | Drive packet loss | The connection to the drive is unreliable. Check the cable |
-| Drive setup check failed | (TSE) The drive's settings were changed from the manufacturer's setup, so it can't be controlled safely |
+| Drive setup check failed | The drive's settings were changed from the manufacturer's setup, so it can't be controlled safely. TSE: input setup. JMC: the drive switches itself on at power-up (P06-00 must be 0) |
 | Motor stalled.. | The motor is blocked. Switch off and check the grinder |
 | Write error, please reboot all | Switch off the drive and the controller, then on again |
 | First use, reboot drive / Please Reboot Drive | (JMC) Switch the drive off and on to activate the new settings |

@@ -1,310 +1,336 @@
-// JMC servo drive (original SG98) - torque mode with speed limit, CiA402 control word.
-// Ported from the original firmware, with these fixes:
-//  - drive configuration is written on every connect, not only on first use
+// JMC servo drive (original SG98, JAND series) - torque mode with a speed limit, CiA402 control word.
+//
+// Ported from the original firmware (registers found by trial and error on real drives: keep
+// them as they are without a test on a JMC), with these changes:
+//  - finding the drive only reads; a drive that powers up servo-enabled (P06-00) or another
+//    drive type is reported, not written to
+//  - the setup is checked on every connect but only a value that differs is written (the
+//    original wrote it once, on first use): a normal connect writes nothing
 //  - 0x606C (actual speed) is read as the 32-bit value it is, with 2114 as fallback register
 //  - control word goes 0x07 (switch on) before 0x0F (enable)
-//  - fast stop checks the torque register it actually writes
+//  - the stop checks the torque register it actually writes
 #include "drive.h"
 #include "../main.h"
 #include "../display.h"
+#include "../pdata.h"
 
 namespace {
-constexpr uint16_t REG_RPM_LEGACY = 0x606C;   // I32
-constexpr uint16_t REG_RPM_SPEC = 2114;       // I16, used when 0x606C does not answer
-constexpr uint8_t RPM_MAX_MISSES = 2;
 
-int16_t reg_6040 = -1;  // control word
-int16_t reg_0101 = -1;  // control mode (2 = torque)
-int16_t reg_0103 = -1;  // rigidity level (= motor ramp menu)
-int16_t reg_0502 = -1;  // speed limit (rpm, unsigned)
-int16_t reg_0503 = -1;  // torque set point (-300..300 %)
-int16_t reg_0510 = -1;  // forward torque limit
-int16_t reg_0511 = -1;  // reverse torque limit
+// ---------------------------------------------------------------- register map ----
+// Parameters at hex address 0x2GII = P0G-II (P05-10 = 0x2510), CiA402 objects at their index.
+// 16 bit unless noted. [restart] = takes effect at the drive's next power-up.
+namespace R {
+constexpr uint16_t CONTROL_MODE     = 0x2101;  // P01-01  2 = torque                              [restart]
+constexpr uint16_t TUNING_MODE      = 0x2102;  // P01-02  1 = semi-auto rigidity                 [restart]
+constexpr uint16_t RIGIDITY         = 0x2103;  // P01-03  rigidity level = "Motor ramp" 0..12     [restart]
+constexpr uint16_t QUICKSTOP_TORQUE = 0x2121;  // P01-21  quick stop torque, %
+constexpr uint16_t VFF_GAIN         = 0x2203;  // P02-03  velocity feed forward gain
+constexpr uint16_t VFF_FILTER       = 0x2204;  // P02-04  velocity feed forward filter
+constexpr uint16_t TORQUE_SOURCE    = 0x2500;  // P05-00  1 = digital: TORQUE_CMD
+constexpr uint16_t SPEED_LIMIT_SRC  = 0x2501;  // P05-01  1 = digital: SPEED_LIMIT
+constexpr uint16_t SPEED_LIMIT      = 0x2502;  // P05-02  speed limit, rpm (unsigned)
+constexpr uint16_t TORQUE_CMD       = 0x2503;  // P05-03  torque command, % (signed: the sign is the direction)
+constexpr uint16_t TORQUE_LIMIT_FWD = 0x2510;  // P05-10  forward torque limit, %
+constexpr uint16_t TORQUE_LIMIT_REV = 0x2511;  // P05-11  reverse torque limit, % (negative)
+constexpr uint16_t POWERUP_DI       = 0x2600;  // P06-00  power-up active DI functions; bit 0 = servo enable
+constexpr uint16_t STORE            = 0x1010;  // CiA "store parameters", 2 words: "Save" = 0x6576 0x6173
+constexpr uint16_t CONTROL_WORD     = 0x6040;  // CiA402 control word, see CW_*
+constexpr uint16_t MODE             = 0x6060;  // CiA402 mode of operation (3 = speed), "Reset default" only
+constexpr uint16_t STATUS_WORD      = 0x6041;  // CiA402 status word
+constexpr uint16_t SPEED_ACTUAL     = 0x606C;  // CiA402 actual speed, rpm, I32 (2 words)
+constexpr uint16_t SPEED_MONITOR    = 2114;    // d-monitor actual speed, rpm, I16: fallback (silent on some drives)
+constexpr uint16_t TORQUE_ACTUAL    = 0x6077;  // CiA402 actual torque, 0.1 %
+}
+constexpr uint16_t SAVE_HI = 0x6576, SAVE_LO = 0x6173;
+// Control word values as the original firmware uses them
+constexpr int16_t CW_LOWEST_POWER = 0;     // sleep
+constexpr int16_t CW_CONNECT = 1;          // at connect ("disable voltage": servo stays off)
+constexpr int16_t CW_SERVO_OFF = 3;        // stopped
+constexpr int16_t CW_SWITCH_ON = 0x07;     // before enable
+constexpr int16_t CW_ENABLE = 0x0F;        // running
 
-unsigned long lastCommSend = 0;
-unsigned long lastCommReceived = 0;
-uint8_t nextCommType = 0;
-int16_t motor_lastSetRPM = -1;
-int16_t lastSetRPM = 0;
-uint16_t rpmReg = REG_RPM_LEGACY;
-uint8_t rpmMisses = 0;
-bool awaitingRpm = false;
+constexpr uint8_t RPM_MAX_MISSES = 3;      // unanswered / refused rpm reads before trying the other register
+constexpr uint8_t RAMP_MAX_FAILURES = 3;   // rigidity write refused this often: stop trying until reconnect
+constexpr const char* FLAG_P0600 = JMC_P0600_FLAG;   // NVS: P06-00 checked once (read, or not readable)
 
-enum DriveStatus { SWITCH_ON_DISABLED, READY_TO_SWITCH_ON, SWITCHED_ON, OPERATION_ENABLED,
-                   FAULT, FAULT_REACTION_ACTIVE, QUICK_STOP_ACTIVE, UNKNOWN_STATUS };
+// ---------------------------------------------------------------- setup ----
+// Saving. Since the original firmware, the first connect writes "Save" to 0x1010 and then the
+// setup; the drive keeps it from then on (P01-01 torque mode only takes effect after a drive
+// restart, so it has to be stored). Writes made while that word is set evidently end up in the
+// drive's EEPROM, so the setup is read back first and only a value that differs is written.
+struct Setting { uint16_t reg; bool restart; };
+constexpr Setting SETUP_REGS[] = {
+    {R::CONTROL_MODE, true}, {R::TUNING_MODE, true}, {R::RIGIDITY, true}, {R::QUICKSTOP_TORQUE, false},
+    {R::VFF_GAIN, false}, {R::VFF_FILTER, false}, {R::TORQUE_SOURCE, false}, {R::SPEED_LIMIT_SRC, false},
+    {R::SPEED_LIMIT, false}, {R::TORQUE_CMD, false}, {R::TORQUE_LIMIT_FWD, false}, {R::TORQUE_LIMIT_REV, false},
+};
+constexpr uint8_t SETUP_REG_COUNT = sizeof(SETUP_REGS) / sizeof(SETUP_REGS[0]);
 
-DriveStatus decodeStatusWord(uint16_t statusWord) {
-    switch(statusWord & 0x006F) {  // bits 0,1,2,3,5,6
-        case 0x0000: return SWITCH_ON_DISABLED;
-        case 0x0021: return READY_TO_SWITCH_ON;
-        case 0x0023: return SWITCHED_ON;
-        case 0x0027: return OPERATION_ENABLED;
-        case 0x0008: return FAULT;
-        case 0x000F: return FAULT_REACTION_ACTIVE;
-        case 0x0007: return QUICK_STOP_ACTIVE;
-        default: return UNKNOWN_STATUS;
+int16_t ramp() { return Menu4[SETMOTORRAMP].value; }
+int16_t torque() { return drive_torque_limit(1); }
+
+int16_t setupValue(uint16_t reg) {
+    switch(reg) {
+        case R::CONTROL_MODE: return 2;         // torque
+        case R::TUNING_MODE: return 1;          // semi-auto
+        case R::RIGIDITY: return ramp();
+        case R::QUICKSTOP_TORQUE: return 30;
+        case R::VFF_GAIN: return 0;
+        case R::VFF_FILTER: return 2000;
+        case R::TORQUE_SOURCE: return 1;
+        case R::SPEED_LIMIT_SRC: return 1;
+        case R::SPEED_LIMIT: return 0;
+        case R::TORQUE_CMD: return 0;
+        case R::TORQUE_LIMIT_FWD: return torque();
+        case R::TORQUE_LIMIT_REV: return -torque();
+        default: return 0;
     }
 }
 
-SYSTEM_STATUS toStatus(DriveStatus s) {
-    switch(s) {
-        case SWITCH_ON_DISABLED:
-        case READY_TO_SWITCH_ON: return MOTOR_NOT_READY;
-        case SWITCHED_ON: return MOTOR_READY;
-        case OPERATION_ENABLED: return MOTOR_ENABLED;
-        case FAULT:
-        case FAULT_REACTION_ACTIVE:
-        case QUICK_STOP_ACTIVE: return MOTOR_FAULT;
+enum SetupStep : uint8_t {
+    S_ID_LIMIT_FWD,                                  // identity, reads only: an RT answers every register
+    S_ID_LIMIT_REV,                                  // with 0, a JMC's torque limits never are (see below)
+    S_ARMED_CHECK,                                   // P06-00, once ever (FLAG_P0600)
+    S_CONTROL_WORD,                                  // CW_CONNECT
+    S_SAVE_READ,                                     // "Save" set before?
+    S_SAVE_WRITE,                                    // ... if not: set it (first use)
+    S_SETUP,                                         // S_SETUP + 2i: read setting i, + 1: write it if it differs
+    S_RPM_REG = S_SETUP + 2 * SETUP_REG_COUNT,       // which rpm register answers -> connected
+    S_ARMED_TORQUE,                                  // armed at power-up: torque 0, speed 0, control word, error 10
+    S_ARMED_SPEED,
+    S_ARMED_CW,
+    S_COUNT
+};
+
+// ---------------------------------------------------------------- state ----
+// What the drive has (as acknowledged), -1 = unknown
+int16_t cw = -1;           // CONTROL_WORD
+int16_t rigidity = -1;     // RIGIDITY
+int16_t speedLimit = -1;   // SPEED_LIMIT
+int16_t torqueCmd = -1;    // TORQUE_CMD
+int16_t limitFwd = -1;     // TORQUE_LIMIT_FWD
+int16_t limitRev = -1;     // TORQUE_LIMIT_REV
+uint8_t rampFailures = 0;
+bool restartNeeded = false;   // a [restart] setting was written at this connect
+bool fwdLimitZero = false;    // S_ID_LIMIT_FWD read 0
+uint16_t rpmReg = R::SPEED_ACTUAL;
+uint8_t rpmMisses = 0;
+uint8_t pollStep = 0;
+
+void reset() {
+    cw = rigidity = speedLimit = torqueCmd = limitFwd = limitRev = -1;
+    rampFailures = 0;
+    restartNeeded = false;
+    fwdLimitZero = false;
+    rpmReg = R::SPEED_ACTUAL;
+    rpmMisses = 0;
+    pollStep = 0;
+}
+
+uint16_t rpmRegCount(uint16_t reg) { return reg == R::SPEED_ACTUAL ? 2 : 1; }
+
+// The rpm register gave no (valid) answer: after a few in a row, try the other one
+void rpmMiss() {
+    if(++rpmMisses >= RPM_MAX_MISSES) {
+        rpmReg = rpmReg == R::SPEED_ACTUAL ? R::SPEED_MONITOR : R::SPEED_ACTUAL;
+        rpmMisses = 0;
+        DBG("JMC: rpm register -> %u\n", rpmReg);
+    }
+}
+
+// ---------------------------------------------------------------- lifecycle ----
+// FIND: status word and "Save" word in turn (some JMC objects stay silent; DanielC's probe reads both too)
+Request probe(uint8_t attempt) {
+    return attempt % 2 == 0 ? rd(R::STATUS_WORD) : rd(R::STORE, 2);
+}
+
+Ident identify(const Request&) { return Ident::FOUND; }
+
+Request setupRequest(uint8_t step) {
+    if(step >= S_SETUP && step < S_RPM_REG) {
+        const Setting& s = SETUP_REGS[(step - S_SETUP) / 2];
+        return (step - S_SETUP) % 2 == 0 ? rd(s.reg) : wr(s.reg, setupValue(s.reg));
+    }
+    switch(step) {
+        case S_ID_LIMIT_FWD: return rd(R::TORQUE_LIMIT_FWD);
+        case S_ID_LIMIT_REV: return rd(R::TORQUE_LIMIT_REV);
+        case S_ARMED_CHECK: return pdata_get_flag(FLAG_P0600) ? NO_REQUEST : rd(R::POWERUP_DI);
+        case S_CONTROL_WORD: return wr(R::CONTROL_WORD, CW_CONNECT);
+        case S_SAVE_READ: return rd(R::STORE, 2);
+        case S_SAVE_WRITE: return wr2(R::STORE, SAVE_HI, SAVE_LO);
+        case S_RPM_REG: return rd(R::SPEED_ACTUAL, 2);
+        case S_ARMED_TORQUE: return wr(R::TORQUE_CMD, 0);
+        case S_ARMED_SPEED: return wr(R::SPEED_LIMIT, 0);
+        case S_ARMED_CW: return wr(R::CONTROL_WORD, CW_CONNECT);
+        default: return NO_REQUEST;
+    }
+}
+
+Step setupReply(uint8_t step, const Request& q, Reply r) {
+    if(step >= S_SETUP && step < S_RPM_REG) {
+        const Setting& s = SETUP_REGS[(step - S_SETUP) / 2];
+        if((step - S_SETUP) % 2 == 0)   // read back: equal = nothing to write. Signed values compare as the 16-bit word.
+            return r == Reply::OK && lastRead[0] == (uint16_t)setupValue(s.reg) ? Step::go(step + 2) : Step::next();
+        if(r != Reply::OK) return Step::fail(7);   // "could not write all drive parameters"
+        DBG("JMC setup: 0x%04X = %d written\n", q.reg, q.v1);
+        if(s.restart) restartNeeded = true;
+        return Step::next();
+    }
+    switch(step) {
+        // Wrong drive type: an RT (and so the probe) answers every register it doesn't have with 0 and
+        // acknowledges writes without keeping them, so it looks like a JMC. P05-10 / P05-11 are 200 / -200
+        // from the factory and this firmware writes the torque setting (1..300 %) there, never 0: both
+        // reading exactly 0 is not a usable JMC. Silent or refused counts as "JMC" (as before this check).
+        case S_ID_LIMIT_FWD:
+            fwdLimitZero = r == Reply::OK && lastRead[0] == 0;
+            return Step::next();
+        case S_ID_LIMIT_REV:
+            if(fwdLimitZero && r == Reply::OK && lastRead[0] == 0) {
+                Serial.println("JMC: torque limits P05-10 / P05-11 read 0: not a JMC (an RT?), nothing written");
+                return Step::fail(9);   // "Wrong drive type selected?"
+            }
+            return Step::next();
+        case S_ARMED_CHECK:
+            // Armed at power-up: never run (or save) on top of that. Checked until it reads clear,
+            // then never again: not readable (silent) counts as checked too.
+            if(r == Reply::OK && (lastRead[0] & 0x0001)) {
+                Serial.println("JMC drive enables itself at power-up (P06-00 bit 0): set P06-00 to 0 on the drive");
+                return Step::go(S_ARMED_TORQUE);
+            }
+            pdata_set_flag(FLAG_P0600, 1);
+            return Step::next();
+        case S_CONTROL_WORD:
+            if(r != Reply::OK) return Step::fail(0);
+            cw = CW_CONNECT;
+            return Step::next();
+        case S_SAVE_READ:   // a failed read counts as "not set"
+            return r == Reply::OK && lastRead[0] == SAVE_HI && lastRead[1] == SAVE_LO ? Step::go(S_SETUP) : Step::next();
+        case S_SAVE_WRITE:
+            return r == Reply::OK ? Step::next() : Step::fail(0);
+        case S_RPM_REG:
+            // Success is a valid answer, not "!= 0xFFFF": that is also the high word of a small
+            // negative 0x606C value (standstill jitter), which used to pick the silent 2114.
+            rpmReg = r == Reply::OK ? R::SPEED_ACTUAL : R::SPEED_MONITOR;
+            return Step::done();
+        case S_ARMED_TORQUE:
+        case S_ARMED_SPEED:
+            return Step::next();
+        case S_ARMED_CW:
+            return Step::fail(10);   // "drive setup check failed"
+        default:
+            return Step::next();
+    }
+}
+
+void connected() {
+    rigidity = ramp();   // the setup made sure of these
+    speedLimit = 0;
+    torqueCmd = 0;
+    limitFwd = torque();
+    limitRev = -torque();
+    if(restartNeeded) error = 8;   // first use / changed: the drive must be restarted
+}
+
+// A new run re-sends the start commands
+void runStart() {
+    cw = -1;
+    speedLimit = -1;
+    torqueCmd = 0;
+    pollStep = 0;
+}
+
+Request nextWrite(int16_t rpm) {
+    const int16_t t = torque();
+    if(rpm == 0) {
+        if(torqueCmd != 0) return wr(R::TORQUE_CMD, 0);
+        if(speedLimit != 0) return wr(R::SPEED_LIMIT, 0);
+        if(cw != CW_SERVO_OFF) return wr(R::CONTROL_WORD, CW_SERVO_OFF);
+        // Settings changed in the menu (only while stopped)
+        if(rigidity != ramp() && rampFailures < RAMP_MAX_FAILURES && (state == IDLE || state == IDLE_GBW))
+            return wr(R::RIGIDITY, ramp());
+        if(limitFwd != t) return wr(R::TORQUE_LIMIT_FWD, t);
+        if(limitRev != -t) return wr(R::TORQUE_LIMIT_REV, -t);
+        return NO_REQUEST;
+    }
+    // Running (forward > 0, reverse < 0). Enable only once the torque command has the right sign.
+    const int16_t speed = abs(rpm);
+    const int16_t cmd = rpm > 0 ? t : -t;
+    const bool signOk = rpm > 0 ? torqueCmd >= 0 : torqueCmd <= 0;
+    if(speedLimit != speed) return wr(R::SPEED_LIMIT, speed);
+    if(cw != CW_SWITCH_ON && cw != CW_ENABLE && signOk) return wr(R::CONTROL_WORD, CW_SWITCH_ON);
+    if(cw == CW_SWITCH_ON && signOk) return wr(R::CONTROL_WORD, CW_ENABLE);
+    if(torqueCmd != cmd) return wr(R::TORQUE_CMD, cmd);
+    return NO_REQUEST;
+}
+
+void written(const Request& q, Reply r) {
+    if(r != Reply::OK) {
+        if(q.reg == R::RIGIDITY && ++rampFailures >= RAMP_MAX_FAILURES)
+            Serial.println("JMC drive refuses P01-03 (motor ramp): left as it is");
+        return;
+    }
+    pollStep = 0;   // as the original: after a write, telemetry starts over with the status word
+    switch(q.reg) {
+        case R::CONTROL_WORD: cw = q.v1; break;
+        case R::RIGIDITY: rigidity = q.v1; error = 107; break;   // "Motor ramp" changed: restart the drive
+        case R::SPEED_LIMIT: speedLimit = q.v1; break;
+        case R::TORQUE_CMD: torqueCmd = q.v1; break;
+        case R::TORQUE_LIMIT_FWD: limitFwd = q.v1; break;
+        case R::TORQUE_LIMIT_REV: limitRev = q.v1; break;
+        default: break;
+    }
+}
+
+// Telemetry: status word, then rpm and torque in turn (4 each)
+Request nextPoll() {
+    const uint8_t s = pollStep;
+    pollStep = (pollStep + 1) % 9;
+    if(s == 0) return rd(R::STATUS_WORD);
+    return s % 2 == 1 ? rd(rpmReg, rpmRegCount(rpmReg)) : rd(R::TORQUE_ACTUAL);
+}
+
+SYSTEM_STATUS statusFromWord(uint16_t w) {
+    switch(w & 0x006F) {   // CiA402 state: bits 0,1,2,3,5,6
+        case 0x0000: case 0x0021: return MOTOR_NOT_READY;   // switch on disabled / ready to switch on
+        case 0x0023: return MOTOR_READY;                     // switched on
+        case 0x0027: return MOTOR_ENABLED;                   // operation enabled
+        case 0x0008: case 0x000F: case 0x0007: return MOTOR_FAULT;   // fault / fault reaction / quick stop
         default: return MOTOR_INVALID;
     }
 }
 
-uint16_t rpmRegCount(uint16_t reg) { return reg == REG_RPM_LEGACY ? 2 : 1; }
-
-int16_t decodeRpm(uint16_t reg) {
-    if(reg == REG_RPM_LEGACY) {
-        const int32_t raw = (int32_t)(((uint32_t)lastRead[0] << 16) | lastRead[1]);
-        return (int16_t)constrain(raw, (int32_t)INT16_MIN, (int32_t)INT16_MAX);
+uint8_t polled(const Request& q, Reply r) {
+    const bool rpmRead = q.reg == R::SPEED_ACTUAL || q.reg == R::SPEED_MONITOR;
+    if(r != Reply::OK) {
+        if(rpmRead) rpmMiss();                       // register not supported here (or silent)
+        else if(r == Reply::EXCEPTION) error = 3;    // a refused read: show it
+        return 0;
     }
-    return (int16_t)lastRead[0];
-}
-
-void resetRegisterMirror() {
-    reg_6040 = reg_0101 = reg_0103 = reg_0502 = reg_0503 = reg_0510 = reg_0511 = -1;
-}
-
-bool writeRuntimeConfig(int16_t ramp, int16_t torque) {
-    int score = 0;
-    if(writeConfirm(0x2101, 2)) { reg_0101 = 2; score++; }      // torque control
-    if(writeConfirm(0x2102, 1)) score++;                        // semi-auto rigidity
-    if(writeConfirm(0x2103, ramp)) { reg_0103 = ramp; score++; }
-    if(writeConfirm(0x2121, 30)) score++;                       // quick stop torque
-    if(writeConfirm(0x2203, 0)) score++;                        // velocity feed forward gain
-    if(writeConfirm(0x2204, 2000)) score++;
-    if(writeConfirm(0x2500, 1)) score++;                        // torque command source
-    if(writeConfirm(0x2501, 1)) score++;                        // speed limit source
-    if(writeConfirm(0x2502, 0)) { reg_0502 = 0; score++; }
-    if(writeConfirm(0x2503, 0)) { reg_0503 = 0; score++; }
-    if(writeConfirm(0x2510, torque)) { reg_0510 = torque; score++; }
-    if(writeConfirm(0x2511, -torque)) { reg_0511 = -torque; score++; }
-    return score >= 12;
-}
-
-// Send one register write; marks the comm slot as used.
-bool sendWrite(uint16_t reg, int16_t value) {
-    if(!writeSingleRegister(reg, value)) return false;
-    lastCommSend = millis();
-    nextCommType = 0;
-    motor_lastSetRPM = motor_setRPM;
-    return true;
-}
-
-// Connecting: the first request is non-blocking, so a missing drive never stalls the main
-// loop (display, encoder). Only once the drive has answered it, the (blocking) setup runs.
-bool probing = false;
-
-void jmcInit() {
-    probing = false;
-    motor_setRPM = 0;
-    motor_currentRPM = 0;
-    resetRegisterMirror();
-    rpmReg = REG_RPM_LEGACY;
-    rpmMisses = 0;
-    awaitingRpm = false;
-    lastCommReceived = 0;
-    lastCommSend = 0;
-    nextCommType = 0;
-    commStatus = COMM_DISCONNECTED;
-    currentStatus = MOTOR_NOT_CONNECTED;
-}
-
-bool jmcTick() {
-    const int16_t ramp = Menu4[SETMOTORRAMP].value;
-    const int16_t torque = drive_torque_limit(1);
-    const int16_t setRPM = drive_command_rpm();
-    const BusProfile& bus = modbus_profile();
-
-    // Disconnect flow
-    if(lastCommReceived > 0 && millis() - lastCommReceived > DISCONNECTED_AFTER) {
-        error = 2;
-        lastCommReceived = 0;
-        commStatus = COMM_DISCONNECTED;
-        currentStatus = MOTOR_NOT_CONNECTED;
+    if(rpmRead) {
+        int16_t rpm = (int16_t)lastRead[0];
+        if(q.reg == R::SPEED_ACTUAL) {   // I32
+            const int32_t raw = (int32_t)(((uint32_t)lastRead[0] << 16) | lastRead[1]);
+            rpm = (int16_t)constrain(raw, (int32_t)INT16_MIN, (int32_t)INT16_MAX);
+        }
+        motor_currentRPM = drive_to_user(rpm);
+        rpmMisses = 0;
         disp_updateRequired = true;
-        resetRegisterMirror();
-        abort_run(0);
+    } else if(q.reg == R::TORQUE_ACTUAL) {
+        motor_currentTorque = drive_to_user((int16_t)lastRead[0]);
+        newData = true;
+    } else if(q.reg == R::STATUS_WORD) {
+        const SYSTEM_STATUS s = statusFromWord(lastRead[0]);
+        if(s != currentStatus) disp_updateRequired = true;
+        currentStatus = s;
     }
-    // Could not connect at all
-    if(lastCommReceived == 0 && commStatus == COMM_DISCONNECTED && millis() > DISCONNECTED_AFTER && error == 0) {
-        error = 1;
-        disp_updateRequired = true;
-    }
-
-    // New run: re-send the start commands
-    if(setRPM != 0 && lastSetRPM == 0) {
-        reg_6040 = -1;
-        reg_0502 = -1;
-        reg_0503 = 0;
-        nextCommType = 0;
-    }
-    lastSetRPM = setRPM;
-
-    // First communication when disconnected: probe without blocking, once per RECONNECT_INTERVAL
-    if(commStatus == COMM_DISCONNECTED) {
-        if(!probing) {
-            if(millis() - lastCommSend < RECONNECT_INTERVAL) return false;
-            lastCommSend = millis();
-            if(writeSingleRegister(0x6040, 1)) probing = true;   // shutdown command, answered with an echo
-            return false;
-        }
-        const int16_t answer = receive();
-        if(!(answer == 0x6040 && lastRequestType == 0)) {
-            if(!modbus_busy()) {   // no (valid) answer: try again after the interval
-                probing = false;
-                lastCommSend = millis();
-            }
-            return false;
-        }
-        probing = false;
-        lastCommSend = millis();
-        // A drive answered: full setup (blocking, takes a moment, only on connect)
-
-        readReturn(0x1010, 2);   // magic word "Save" = configured before
-        if(lastRead[0] != 0x6576 && lastRead[1] != 0x6173) {
-            if(!writeMultipleConfirm(0x1010, 2, 0x6576, 0x6173)) return false;
-            if(readReturn(0x2101, 1) != 2) error = 8;   // first use: drive must be rebooted
-        }
-        if(!writeRuntimeConfig(ramp, torque)) { error = 7; return false; }
-        reg_6040 = 1;
-
-        if(readReturn(REG_RPM_LEGACY, 2) != (int16_t)0xFFFF) rpmReg = REG_RPM_LEGACY;
-        else rpmReg = REG_RPM_SPEC;
-
-        lastCommReceived = millis();
-        lastCommSend = millis();
-        nextCommType = 0;
-        commStatus = COMM_CONNECTED;
-        currentStatus = MOTOR_NOT_READY;
-        commCounter = 0;
-        return false;
-    }
-
-    // Fast blocking stop
-    if(setRPM == 0 && motor_lastSetRPM != 0) {
-        if(reg_0503 != 0 && writeConfirm(0x2503, 0)) reg_0503 = 0;
-        lastCommSend = millis();
-        motor_lastSetRPM = setRPM;
-        nextCommType = 0;
-        return false;
-    }
-
-    // >>>>>>>> RECEIVE <<<<<<<<
-    const int16_t received = receive();
-    if(received > 0) {
-        commStatus = COMM_CONNECTED;
-        if(currentStatus == MOTOR_NOT_CONNECTED) currentStatus = MOTOR_NOT_READY;
-        lastCommReceived = millis();
-        if(error == 1 || error == 2) { error = 0; disp_updateRequired = true; }
-
-        if(lastRequestType == 0) {   // write acknowledged
-            switch(received) {
-                case 0x6040: reg_6040 = lastRead[0]; break;
-                case 0x2103: reg_0103 = lastRead[0]; break;
-                case 0x2502: reg_0502 = lastRead[0]; break;
-                case 0x2503: reg_0503 = lastRead[0]; break;
-                case 0x2510: reg_0510 = lastRead[0]; break;
-                case 0x2511: reg_0511 = lastRead[0]; break;
-                default: break;
-            }
-        }
-        if(lastRequestType > 100 && lastRequestType < 200) {   // read reply
-            if(received == REG_RPM_LEGACY || received == REG_RPM_SPEC) {
-                motor_currentRPM = drive_to_user(decodeRpm(received));
-                awaitingRpm = false;
-                rpmMisses = 0;
-                disp_updateRequired = true;
-            }
-            if(received == 0x6077) {
-                motor_currentTorque = drive_to_user((int16_t)lastRead[0]);
-                newData = true;
-            }
-            if(received == 0x6041) {
-                const SYSTEM_STATUS s = toStatus(decodeStatusWord(lastRead[0]));
-                if(s != currentStatus) disp_updateRequired = true;
-                currentStatus = s;
-            }
-        }
-        if(received == MODBUS_EXCEPTION && awaitingRpm) {   // RPM register not supported: try the other one
-            awaitingRpm = false;
-            if(++rpmMisses >= RPM_MAX_MISSES) {
-                rpmReg = rpmReg == REG_RPM_LEGACY ? REG_RPM_SPEC : REG_RPM_LEGACY;
-                rpmMisses = 0;
-                commCounter = 0;
-            }
-        }
-        return true;
-    }
-    newData = false;
-
-    // Comm interval
-    if(setRPM == 0 && reg_6040 != 3 && reg_0503 != 0 && reg_0502 != 0 && nextCommType > 0) nextCommType = 0;
-    uint16_t interval = 0;   // writes: as soon as the bus is free (modbus paces the bus)
-    if(nextCommType > 0) interval = (state == GRINDING || state == PURGING || state == GRINDING_GBW || state == CALIBRATING)
-                                        ? bus.activeIntervalMs : bus.idleIntervalMs;
-    if(millis() - lastCommSend < interval) return false;
-
-    // >>>>>> MOTOR OFF <<<<<<
-    if(setRPM == 0) {
-        if(reg_0503 != 0) { sendWrite(0x2503, 0); return false; }   // torque command 0
-        if(reg_0502 != 0) { sendWrite(0x2502, 0); return false; }   // speed limit 0
-        if(reg_6040 != 3) { sendWrite(0x6040, 3); return false; }   // servo disable
-        // Settings that changed in the menu (only while stopped)
-        if(reg_0103 != ramp && (state == IDLE || state == IDLE_GBW)) {
-            if(writeConfirm(0x2103, ramp)) {   // rigidity level, drive restart required
-                reg_0103 = ramp;
-                error = 107;
-            }
-            lastCommSend = millis();
-            nextCommType = 0;
-            return false;
-        }
-        if(reg_0510 != torque) { sendWrite(0x2510, torque); return false; }
-        if(reg_0511 != -torque) { sendWrite(0x2511, -torque); return false; }
-        if(reg_6040 == 3 && reg_0502 == 0 && reg_0503 == 0 && reg_0101 == 2 && nextCommType == 0) nextCommType = 1;
-    }
-
-    // >>>>>> ROTATION (forward > 0, reverse < 0) <<<<<<
-    if(setRPM != 0) {
-        const int16_t speed = abs(setRPM);
-        const int16_t torqueCmd = setRPM > 0 ? torque : -torque;
-        const bool torqueSignOk = setRPM > 0 ? reg_0503 >= 0 : reg_0503 <= 0;
-        if(reg_0502 != speed) { sendWrite(0x2502, speed); return false; }
-        if(reg_6040 != 0x07 && reg_6040 != 0x0F && torqueSignOk) { sendWrite(0x6040, 0x07); return false; } // switch on
-        if(reg_6040 == 0x07 && torqueSignOk) { sendWrite(0x6040, 0x0F); return false; }                     // enable
-        if(reg_0503 != torqueCmd) { sendWrite(0x2503, torqueCmd); return false; }
-        if(reg_6040 == 0x0F && reg_0502 == speed && reg_0503 == torqueCmd && nextCommType == 0) nextCommType = 1;
-    }
-
-    // >>>>>> READING <<<<<<
-    if(nextCommType == 1) {
-        if(readRegister(0x6041, 1)) { nextCommType++; lastCommSend = millis(); }   // status word
-    } else if(nextCommType > 1 && nextCommType < 10) {
-        if(nextCommType % 2 == 0) {
-            if(readRegister(rpmReg, rpmRegCount(rpmReg))) { awaitingRpm = true; nextCommType++; lastCommSend = millis(); }
-        } else {
-            if(readRegister(0x6077, 1)) { nextCommType++; lastCommSend = millis(); }   // torque
-        }
-    } else if(nextCommType >= 10) {
-        nextCommType = 0;
-    }
-    return false;
+    return 0;
 }
 
-bool jmcOff() {
+// ---------------------------------------------------------------- blocking ----
+bool off() {
     for(int i = 0; i < 10; i++) {
-        if(writeConfirm(0x6040, 3)) {
-            reg_6040 = 3;
-            lastCommSend = millis();
+        if(writeConfirm(R::CONTROL_WORD, CW_SERVO_OFF)) {
+            cw = CW_SERVO_OFF;
             return true;
         }
         delay(200);
@@ -312,19 +338,19 @@ bool jmcOff() {
     return false;
 }
 
-void jmcSleep() {
-    jmcOff();
+void sleep() {
+    if(!off()) return;
     for(int i = 0; i < 10; i++) {
         delay(200);
-        if(writeConfirm(0x6040, 0)) { reg_6040 = 0; return; }   // lowest power state
+        if(writeConfirm(R::CONTROL_WORD, CW_LOWEST_POWER)) { cw = CW_LOWEST_POWER; return; }
     }
 }
 
-void jmcReset() {
-    writeConfirm(0x2101, 1);               // back to speed mode
-    writeMultipleConfirm(0x1010, 2, 0, 0); // clear magic word
-    writeConfirm(0x6060, 3);               // CiA402 speed mode
-    jmcSleep();
+void factoryReset() {   // as the original firmware's "Reset default"
+    writeConfirm(R::CONTROL_MODE, 1);                 // back to speed mode
+    writeMultipleConfirm(R::STORE, 2, 0, 0);          // clear the "Save" word
+    writeConfirm(R::MODE, 3);                         // CiA402 speed mode
+    sleep();
 }
 }
 
@@ -337,8 +363,15 @@ const DriveBackend DRIVE_BACKEND_JMC = {
     10,     // 0x6077 is in 0.1 %
     true,   // rigidity level via "Motor ramp"
     false,
-    jmcInit, jmcTick, jmcOff, jmcSleep, jmcReset,
     1,
     530,    // GbW start: 98 mm burrs: ~0.53 g/rev at 800 rpm (measured on an RT SG98)
     4500,
+    // lifecycle
+    false,  // tolerant: lost only after DISCONNECTED_AFTER without any answer
+    0,
+    reset,
+    probe, identify,
+    S_COUNT, setupRequest, setupReply, connected,
+    nullptr, runStart, nextWrite, written, nextPoll, polled,
+    off, sleep, factoryReset, nullptr,
 };

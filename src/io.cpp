@@ -12,6 +12,7 @@
 #include "main.h"
 #include "boards/board.h"
 #include "drive/drive.h"
+#include "drive/drive_recovery.h"
 #include "display.h"
 #include "encoder.h"
 #include "gbw.h"
@@ -274,11 +275,19 @@ void do_io() {
                         delay(1000);
                         ESP.restart();
                     }
+                } else if(menu4Selected == DRIVE_RECOVERY) {
+                    const bool start = Menu4[DRIVE_RECOVERY].value == 1;
+                    Menu4[DRIVE_RECOVERY].value = 0;   // an action, not a setting
+                    // Only for a drive this firmware can't reach: a connected drive is fine as it is
+                    if(start && commStatus != COMM_CONNECTED && drive_recovery_supported(drive_type())) {
+                        drive_recovery_run();   // takes over screen and bus, restarts when done
+                    }
                 } else if(menu4Selected == SETDRIVETYPE) {
                     if(Menu4[SETDRIVETYPE].value != originalValue) {
                         pdata_write(2);
                         pdata_set_calibration_valid(false);   // new drive: calibrate again (asked at first connect)
                         gbw_apply_drive_defaults();           // other grinder: GbW starts over from its best guess
+                        pdata_set_flag(JMC_P0600_FLAG, 0);    // JMC P06-00 check: once more, on the new drive
                         motorOff();
                         ESP.restart();    // clean start with the new drive
                     }

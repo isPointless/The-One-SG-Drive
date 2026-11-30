@@ -572,7 +572,7 @@ void itemValueText(int menuNum, int idx, char* buf, size_t n, lv_color_t* color)
         *color = ok ? ACCENT : YELLOW;
         return;
     }
-    if((menuNum == 1 && (idx == ABOUT || idx == MANUAL)) || (menuNum == 4 && idx == RESET) ||
+    if((menuNum == 1 && (idx == ABOUT || idx == MANUAL)) || (menuNum == 4 && (idx == RESET || idx == DRIVE_RECOVERY)) ||
        (menuNum == 3 && idx == SAVE_SCALE)) return;
     if(it.options) {
         const int i = it.value - it.minValue;
@@ -691,6 +691,24 @@ void buildValue(int menuNum, int idx) {
         return;
     }
 
+    if(menuNum == 4 && idx == DRIVE_RECOVERY) {
+        // Rebuilt when the connection state changes (see refresh): a connected drive needs no recovery
+        edgeText(label(FONT_L, WHITE, item.name), false, 8);
+        const bool connected = commStatus == COMM_CONNECTED;
+        lv_obj_t* body = label(FONT_S, connected ? GREEN : WHITE,
+                               connected ? "The drive is connected:\nnothing to recover."
+                                         : "For a drive that other firmware set to\nanother baud rate: finds it and sets\nit back to 9600. Takes about 15 s.");
+        lv_obj_set_style_text_align(body, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 40 + UI_DY);
+        if(connected) {
+            hint("Press or START = back");
+            return;
+        }
+        segments(LCD_HEIGHT - 6 - 32 - 18, safeWidth(LCD_HEIGHT - 6 - 32 - 18, 32, 10), 32, 2, item.options, FONT_M);
+        hint("Turn = choose      Press = confirm      START = cancel");
+        return;
+    }
+
     if(menuNum == 1 && idx == ABOUT) {
         // Rows: grey caption, value in the normal 16 px font. The self-test as a short verdict
         // (all checks are listed in NVS/serial; the first problem is shown here).
@@ -748,6 +766,15 @@ void buildValue(int menuNum, int idx) {
         const int count = item.maxValue - item.minValue + 1;
         if(count > 3) carousel(60 + UI_DY, count, item.options);
         else segments(56 + UI_DY, count >= 3 ? min<lv_coord_t>(294, WIDE) : min<lv_coord_t>(270, WIDE), 44, count, item.options, FONT_M);
+        if(menuNum == 4 && idx == SETDRIVETYPE) {
+            // Boxes are not electrically the same: the setting must match the box, the box the drive
+            lv_obj_t* note = label(FONT_XS, YELLOW, "Each box is wired for one drive type. Select that type "
+                                                    "and connect the box only to that drive.");
+            lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+            lv_obj_set_width(note, safeWidth(108 + UI_DY, 32, 14));
+            lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 108 + UI_DY);
+        }
         if(menuNum == 3 && idx == SAVE_SCALE) {
             String mac, name;
             if(xSemaphoreTake(scaleMutex, portMAX_DELAY)) {
@@ -1176,6 +1203,7 @@ void refresh() {
     if(menuNum) {
         want = enterMenu ? SCR_VALUE : SCR_MENU;
         key = enterMenu ? menuNum * 100 + selected : menuNum;
+        if(enterMenu && menuNum == 4 && selected == DRIVE_RECOVERY && commStatus == COMM_CONNECTED) key += 10000;
     }
     const bool themeChanged = Menu1[THEME].value != appliedTheme;
     if(themeChanged) applyTheme(Menu1[THEME].value);   // live preview while choosing it
@@ -1234,7 +1262,10 @@ void display_init() {
     lv_obj_set_style_bg_opa(errorBar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(errorBar, 2, 0);
     lv_obj_set_style_border_color(errorBar, RED, 0);
-    lv_obj_set_style_radius(errorBar, LV_RADIUS_CIRCLE, 0);
+    // A pill on one line. A long text wraps (narrow / rounded panels): the corner radius stays that of
+    // one line, so a two-line bar gets rounded corners instead of half circles cutting into the text.
+    lv_obj_set_style_radius(errorBar, (lv_font_get_line_height(FONT_M) + 2 * 4 + 2 * 2) / 2, 0);
+    lv_obj_set_style_text_align(errorBar, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_hor(errorBar, 14, 0);
     lv_obj_set_style_pad_ver(errorBar, 4, 0);
     lv_obj_set_style_max_width(errorBar, safeWidth(3, lv_font_get_line_height(FONT_M) + 12, 6), 0);
