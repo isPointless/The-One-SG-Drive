@@ -342,6 +342,61 @@ void motorSleep() {
     if(commStatus == COMM_CONNECTED && active->sleep) active->sleep();
 }
 
+// ---------------------------------------------------------------- settings check ----
+Request drive_param_request(const DriveParam* params, uint8_t first, uint8_t step, bool writeAllowed) {
+    const DriveParam& p = params[(step - first) / 2];
+    if((step - first) % 2 == 0) return rd(p.reg);
+    return writeAllowed ? wr(p.reg, p.value) : NO_REQUEST;   // only reached for a wrong setting
+}
+
+Step drive_param_reply(const char* drive, const DriveParam* params, uint8_t count, uint8_t first, uint8_t step,
+                       Reply r, bool writeAllowed, ParamCheck& check, Step whenDone) {
+    const uint8_t i = (step - first) / 2;
+    const DriveParam& p = params[i];
+    const bool required = p.need != ParamNeed::INFO;
+    auto finished = [&]() {   // after setting i: the next one, or at the end the verdict
+        if(i + 1 < count) return Step::go(first + 2 * (i + 1));
+        if(check.wrong) {
+            Serial.printf("%s: settings marked NEEDS / WIRING / NO ANSWER: not controlled\n", drive);
+            return Step::fail(10);   // "Drive setup check failed"
+        }
+        return whenDone;
+    };
+    if((step - first) % 2 == 1) {   // written: read it back
+        if(r != Reply::OK) {
+            Serial.printf("%s   %s: write of %d refused\n", drive, p.name, p.value);
+            check.wrong = true;
+            return finished();
+        }
+        Serial.printf("%s   %s: %d written\n", drive, p.name, p.value);
+        check.written |= 1UL << i;
+        if(p.restart) check.restart = true;
+        return Step::go(step - 1);
+    }
+    if(i == 0 && check.written == 0) Serial.printf("%s settings:\n", drive);
+    if(r != Reply::OK) {
+        Serial.printf("%s   %-40s     -  %s\n", drive, p.name, required ? "NO ANSWER" : "no answer");
+        if(required) check.wrong = true;
+        return finished();
+    }
+    const int16_t v = (int16_t)lastRead[0];
+    bool ok = true;
+    switch(p.need) {
+        case ParamNeed::EQUAL:
+        case ParamNeed::WIRING: ok = v == p.value; break;
+        case ParamNeed::AT_LEAST: ok = v >= p.value; break;
+        default: break;
+    }
+    if(!required) Serial.printf("%s   %-40s %6d\n", drive, p.name, v);
+    else if(ok) Serial.printf("%s   %-40s %6d  ok\n", drive, p.name, v);
+    else if(p.need == ParamNeed::WIRING) Serial.printf("%s   %-40s %6d  WIRING: must be %d\n", drive, p.name, v, p.value);
+    else Serial.printf("%s   %-40s %6d  NEEDS %s%d\n", drive, p.name, v, p.need == ParamNeed::AT_LEAST ? ">= " : "", p.value);
+    if(ok) return finished();
+    if(p.need != ParamNeed::WIRING && writeAllowed && !(check.written & (1UL << i))) return Step::next();   // write it
+    check.wrong = true;
+    return finished();
+}
+
 const DriveBackend& drive() {
     return *active;
 }

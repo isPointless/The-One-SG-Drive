@@ -58,9 +58,26 @@ stopped. Levels 1..5: 4 = `RT_ACCEL_STOCK_MS` / `RT_DECEL_STOCK_MS`, every level
 times, 5 halves them. These registers are in the RS-EtherCAT manual V3.11, not in the RS485 manual
 V4.0; if the drive refuses them three times, the firmware leaves them alone until it reconnects.
 
-A debug build (`sg-drive-v2-debug`) prints the drive's ramp parameters at connect (P04.05/06,
-P05.05, P05.21..26) and the spin-up time of every run (`spin-up to N rpm: X ms`). The stock values
-are only what the drive loaded at power-up: power-cycle the drive before reading them.
+Every connect prints the drive's settings on serial (115200; `PARAMS` in `drive_rt.cpp`: control
+mode, IN1 function, torque sources, P04.05/06, P05.00..05/12/21..26, P08.00..02). The values are
+what the drive loaded at power-up only right after a drive power-off (a running controller has
+already written its acceleration level). The RT answers 0 for registers it doesn't have, so a 0
+doesn't prove the setting exists. All are information for now; once a stock SG98 drive's printout
+shows the grinder-factory values, the ones this control needs can be made required
+(`ParamNeed::EQUAL`) and `WRITE_SETTINGS` stores them. A debug build also prints the spin-up time
+of every run (`spin-up to N rpm: X ms`).
+
+## RT drive: unarmed check and saving
+
+Modbus writes only change the RT's RAM; P12.00 = 1 saves all of RAM to EEPROM. The connect zeroes
+the speed limits, then reads P02.01 (IN1 logic), P05.25 (communication start) and P01.02 (servo
+forced enable). Any of them set means the drive powered up armed: they are switched off and one
+save follows (which also stores the zeroed speed limits P05.14/15). A normal connect saves nothing.
+There is no Drive reset for the RT: it only ever stores these safe values.
+
+Edge case: if only the controller restarts while the drive keeps running (crash), the drive's RAM
+is still "running" and the connect treats that as armed, so the save also stores this firmware's
+RAM values (acceleration P05.21/22, torque command). A power-off of the grinder doesn't have this.
 
 ## Calibration and purge detection
 

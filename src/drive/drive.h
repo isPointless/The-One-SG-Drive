@@ -39,6 +39,28 @@ struct DriveDefault {
     const char* name;
 };
 
+// Settings check at connect: a drive setting, read and printed on serial (one line each).
+//   INFO      printed only
+//   EQUAL     must be `value`; AT_LEAST: must be >= `value`. Different: the drive is refused
+//             (error 10), or - when the backend allows writing - `value` is written once and read
+//             back; `restart` = the drive must be restarted for it (error 8 after connecting)
+//   WIRING    must be `value`, nothing to write (an input wired active)
+// A backend lists them and runs them as setup steps with drive_param_request / drive_param_reply:
+// step first + 2i reads setting i, first + 2i + 1 writes it (only reached for a wrong one).
+enum class ParamNeed : uint8_t { INFO, EQUAL, AT_LEAST, WIRING };
+struct DriveParam {
+    uint16_t reg;
+    const char* name;
+    ParamNeed need;
+    int16_t value;
+    bool restart;
+};
+struct ParamCheck {
+    bool wrong = false;      // a needed setting is different (refused at the end)
+    bool restart = false;    // a written setting needs a drive restart
+    uint32_t written = 0;    // bit i: setting i written at this connect
+};
+
 // Order = value stored in the "Drive type" menu item. Append only.
 enum DriveType : uint8_t { DRIVE_TSE = 0, DRIVE_JMC = 1, DRIVE_RT = 2, DRIVE_TYPE_COUNT };
 
@@ -152,7 +174,10 @@ int8_t drive_direction();                  // +1 / -1: drive normal direction x 
 int16_t drive_command_rpm();               // motor_setRPM in drive direction
 inline int16_t drive_to_user(int16_t driveValue) { return driveValue * drive_direction(); }
 int16_t drive_torque_limit(int8_t sign);   // menu torque converted to drive units, signed
-int16_t drive_torque_percent();            // live torque as % of the configured limit
+int16_t drive_torque_percent();
+Request drive_param_request(const DriveParam* params, uint8_t first, uint8_t step, bool writeAllowed);
+Step drive_param_reply(const char* drive, const DriveParam* params, uint8_t count, uint8_t first, uint8_t step,
+                       Reply r, bool writeAllowed, ParamCheck& check, Step whenDone);            // live torque as % of the configured limit
 uint16_t drive_calibration_steps();        // number of calibration points for this drive
 uint32_t drive_calibration_seconds();      // how long a full calibration run takes
 // Idle torque at |rpm| (linear between calibration points), noise (std dev) in *noise. Drive units.

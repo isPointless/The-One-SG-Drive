@@ -95,44 +95,32 @@ enum SetupStep : uint8_t {
 };
 
 // ---------------------------------------------------------------- settings ----
-// Read and printed at every connect. REQUIRED: refused if different (or written, WRITE_SETTINGS).
-// WIRING: refused if different, nothing to write. INFO: printed only.
-enum class Need : uint8_t { INFO, EQUAL, AT_LEAST, WIRING };
-struct Param { uint16_t reg; const char* name; Need need; int16_t value; bool restart; };
-constexpr Param PARAMS[] = {
-    {R::MODE,             "PA4  control mode (1 = speed)",           Need::EQUAL,    1, true},
-    {R::SPEED_SOURCE,     "PA22 speed source (1 = internal)",        Need::EQUAL,    1, false},
-    {R::SPEED_LIMIT,      "PA23 max speed, rpm",                     Need::AT_LEAST, MAX_RPM, false},
-    {R::SPEED_1,          "PA24 internal speed 1, rpm (not used)",   Need::INFO,     0, false},
-    {R::SPEED,            "PA25 internal speed 2, rpm (run speed)",  Need::INFO,     0, false},
-    {R::TORQUE_CCW,       "PA34 torque limit CCW, %",                Need::INFO,     0, false},
-    {R::TORQUE_CW,        "PA35 torque limit CW, %",                 Need::INFO,     0, false},
-    {R::ACCEL,            "PA40 acceleration, ms",                   Need::INFO,     0, false},
-    {R::DECEL,            "PA41 deceleration, ms",                   Need::INFO,     0, false},
-    {R::INPUT_LEVEL,      "PA55 input active level (?)",             Need::INFO,     0, false},
-    {R::COMM_ERROR,       "PA74 comm error handling",                Need::INFO,     0, false},
-    {R::DI_FUNCTIONS,     "P3-0 DI1 function",                       Need::INFO,     0, false},
-    {R::DI_FUNCTIONS + 1, "P3-1 DI2 function",                       Need::INFO,     0, false},
-    {R::DI_FUNCTIONS + 2, "P3-2 DI3 function",                       Need::INFO,     0, false},
-    {R::DI_FUNCTIONS + 3, "P3-3 DI4 function",                       Need::INFO,     0, false},
-    {R::FORCED_3,         "P3-17 forced inputs 3",                   Need::EQUAL,    0, false},
-    {R::FORCED_3 + 1,     "P3-18 forced inputs 4",                   Need::EQUAL,    0, false},
-    {R::FORCED_3 + 2,     "P3-19 forced inputs 5",                   Need::EQUAL,    0, false},
-    {R::DI_MODE,          "P3-30 input mode (0 = DI1..4)",           Need::EQUAL,    0, false},
-    {R::DI_MODE + 1,      "P3-31 virtual inputs",                    Need::EQUAL,    0, false},
-    {R::DI_STATUS,        "input terminals active (0x100F)",         Need::WIRING,   0, false},
+// Read and printed at every connect (see DriveParam in drive.h).
+constexpr DriveParam PARAMS[] = {
+    {R::MODE,             "PA4  control mode (1 = speed)",           ParamNeed::EQUAL,    1, true},
+    {R::SPEED_SOURCE,     "PA22 speed source (1 = internal)",        ParamNeed::EQUAL,    1, false},
+    {R::SPEED_LIMIT,      "PA23 max speed, rpm",                     ParamNeed::AT_LEAST, MAX_RPM, false},
+    {R::SPEED_1,          "PA24 internal speed 1, rpm (not used)",   ParamNeed::INFO,     0, false},
+    {R::SPEED,            "PA25 internal speed 2, rpm (run speed)",  ParamNeed::INFO,     0, false},
+    {R::TORQUE_CCW,       "PA34 torque limit CCW, %",                ParamNeed::INFO,     0, false},
+    {R::TORQUE_CW,        "PA35 torque limit CW, %",                 ParamNeed::INFO,     0, false},
+    {R::ACCEL,            "PA40 acceleration, ms",                   ParamNeed::INFO,     0, false},
+    {R::DECEL,            "PA41 deceleration, ms",                   ParamNeed::INFO,     0, false},
+    {R::INPUT_LEVEL,      "PA55 input active level (?)",             ParamNeed::INFO,     0, false},
+    {R::COMM_ERROR,       "PA74 comm error handling",                ParamNeed::INFO,     0, false},
+    {R::DI_FUNCTIONS,     "P3-0 DI1 function",                       ParamNeed::INFO,     0, false},
+    {R::DI_FUNCTIONS + 1, "P3-1 DI2 function",                       ParamNeed::INFO,     0, false},
+    {R::DI_FUNCTIONS + 2, "P3-2 DI3 function",                       ParamNeed::INFO,     0, false},
+    {R::DI_FUNCTIONS + 3, "P3-3 DI4 function",                       ParamNeed::INFO,     0, false},
+    {R::FORCED_3,         "P3-17 forced inputs 3",                   ParamNeed::EQUAL,    0, false},
+    {R::FORCED_3 + 1,     "P3-18 forced inputs 4",                   ParamNeed::EQUAL,    0, false},
+    {R::FORCED_3 + 2,     "P3-19 forced inputs 5",                   ParamNeed::EQUAL,    0, false},
+    {R::DI_MODE,          "P3-30 input mode (0 = DI1..4)",           ParamNeed::EQUAL,    0, false},
+    {R::DI_MODE + 1,      "P3-31 virtual inputs",                    ParamNeed::EQUAL,    0, false},
+    {R::DI_STATUS,        "input terminals active (0x100F)",         ParamNeed::WIRING,   0, false},
 };
 constexpr uint8_t PARAM_COUNT = sizeof(PARAMS) / sizeof(PARAMS[0]);
 constexpr uint8_t S_COUNT = S_PARAMS + 2 * PARAM_COUNT;
-
-bool paramOk(const Param& p, int16_t v) {
-    switch(p.need) {
-        case Need::EQUAL:
-        case Need::WIRING: return v == p.value;
-        case Need::AT_LEAST: return v >= p.value;
-        default: return true;
-    }
-}
 
 // ---------------------------------------------------------------- state ----
 bool identified = false;   // it is our drive: stop writes are allowed when the link is lost
@@ -143,9 +131,7 @@ uint8_t pollStep = 0;
 uint8_t zeroEnableSeen = 0;   // enabled at 0 rpm: the polls that confirmed it (ALL_POLLS = all)
 uint16_t driveAlarm = 0;
 uint16_t speedLimit = 0;      // PA23 as read at connect (read-back reference)
-bool settingsWrong = false;   // a needed setting is different (refused at the end of the list)
-bool restartNeeded = false;   // a [restart] setting was written
-uint32_t settingsWritten = 0; // bit i: PARAMS[i] written at this connect (written once, then read back)
+ParamCheck settings;          // settings check at this connect
 // What the drive has (as acknowledged / read; -1 = unknown)
 int16_t cachedSpeed = 0;
 int16_t cachedEnable = 0;     // PA53
@@ -163,9 +149,7 @@ void reset() {
     zeroEnableSeen = 0;
     driveAlarm = 0;
     speedLimit = 0;
-    settingsWrong = false;
-    restartNeeded = false;
-    settingsWritten = 0;
+    settings = ParamCheck();
     cachedSpeed = 0;
     cachedEnable = 0;
     cachedSon = 0;
@@ -200,12 +184,7 @@ Ident identify(const Request&) {
 }
 
 Request setupRequest(uint8_t step) {
-    if(step >= S_PARAMS) {
-        const uint8_t i = (step - S_PARAMS) / 2;
-        const Param& p = PARAMS[i];
-        if((step - S_PARAMS) % 2 == 0) return rd(p.reg);
-        return WRITE_SETTINGS ? wr(p.reg, p.value) : NO_REQUEST;   // only reached for a wrong setting
-    }
+    if(step >= S_PARAMS) return drive_param_request(PARAMS, S_PARAMS, step, WRITE_SETTINGS);
     switch(step) {
         case ID_COMM:         return rd(R::COMM, 3);
         case ID_ENCODER:      return rd(R::ENCODER);
@@ -221,44 +200,12 @@ Request setupRequest(uint8_t step) {
     }
 }
 
-// After setting i: the next one, or at the end the verdict
-Step paramDone(uint8_t i) {
-    if(i + 1 < PARAM_COUNT) return Step::go(S_PARAMS + 2 * (i + 1));
-    if(settingsWrong) {
-        Serial.println("TSE: settings above marked NEEDS / WIRING: not controlled");
-        return Step::fail(10);   // "Drive setup check failed"
-    }
-    return Step::done();
-}
-
-Step paramReply(uint8_t step, Reply r) {
-    const uint8_t i = (step - S_PARAMS) / 2;
-    const Param& p = PARAMS[i];
-    if((step - S_PARAMS) % 2 == 1) {   // written (WRITE_SETTINGS): read it back
-        if(r != Reply::OK) return Step::fail(10);
-        Serial.printf("TSE   %s: %d written (stored)\n", p.name, p.value);
-        settingsWritten |= 1UL << i;
-        if(p.restart) restartNeeded = true;
-        return Step::go(step - 1);
-    }
-    const int16_t v = (int16_t)lastRead[0];
-    if(i == 0 && !(settingsWritten & 1)) Serial.println("TSE settings:");
-    if(p.reg == R::SPEED_LIMIT) speedLimit = lastRead[0];
-    const bool ok = paramOk(p, v);
-    if(p.need == Need::INFO) Serial.printf("TSE   %-40s %6d\n", p.name, v);
-    else if(ok) Serial.printf("TSE   %-40s %6d  ok\n", p.name, v);
-    else if(p.need == Need::WIRING) Serial.printf("TSE   %-40s %6d  WIRING: must be %d\n", p.name, v, p.value);
-    else Serial.printf("TSE   %-40s %6d  NEEDS %s%d\n", p.name, v, p.need == Need::AT_LEAST ? ">= " : "", p.value);
-    if(ok) return paramDone(i);
-    const bool fixable = p.need != Need::WIRING && WRITE_SETTINGS && !(settingsWritten & (1UL << i));
-    if(fixable) return Step::next();   // write it
-    settingsWrong = true;
-    return paramDone(i);
-}
-
 Step setupReply(uint8_t step, const Request&, Reply r) {
     if(r != Reply::OK) return Step::fail(LINK_LOST);
-    if(step >= S_PARAMS) return paramReply(step, r);
+    if(step >= S_PARAMS) {
+        if((step - S_PARAMS) % 2 == 0 && PARAMS[(step - S_PARAMS) / 2].reg == R::SPEED_LIMIT) speedLimit = lastRead[0];
+        return drive_param_reply("TSE", PARAMS, PARAM_COUNT, S_PARAMS, step, r, WRITE_SETTINGS, settings, Step::done());
+    }
     switch(step) {
         case ID_COMM:
             if(lastRead[0] != SLAVE_ID || lastRead[1] != BAUD / 100 || lastRead[2] != 0) return Step::fail(9);
@@ -300,7 +247,7 @@ Step setupReply(uint8_t step, const Request&, Reply r) {
 }
 
 void connected() {
-    if(restartNeeded) error = 8;   // a written setting needs a drive restart ("First use, reboot drive")
+    if(settings.restart) error = 8;   // a written setting needs a drive restart ("First use, reboot drive")
 }
 
 // Only run with valid telemetry and no alarm
