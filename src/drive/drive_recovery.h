@@ -18,3 +18,10 @@
 
 bool drive_recovery_supported(DriveType type);   // drives that other firmware can re-baud
 void drive_recovery_run();                       // does not return (restarts the controller)
+
+// Drive reset (Advanced, only while connected): writes the settings this firmware stores on the drive
+// back to their original, hardcoded values (DriveBackend::defaults), then stays on its result screen
+// with the bus shut: no further write, no restart (that would set the drive up again). The user
+// switches the grinder off. Same kind of blocking mini app as the recovery.
+bool drive_reset_supported(DriveType type);      // drives with a defaults table (JMC, TSE)
+void drive_reset_run();                          // does not return (waits for the power to go)

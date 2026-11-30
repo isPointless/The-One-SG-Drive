@@ -258,5 +258,5 @@ const DriveBackend DRIVE_BACKEND_RT = {
     probe, identify,
     S_COUNT, setupRequest, setupReply, nullptr,
     nullptr, nullptr, nextWrite, written, nextPoll, polled,
-    off, nullptr, nullptr, nullptr,
+    off, nullptr, nullptr, 0, nullptr,   // no Drive reset: only its own run state is ever stored
 };

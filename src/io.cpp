@@ -268,12 +268,17 @@ void do_io() {
             } else {   // confirm
                 enterMenu = false;
                 if(menu4Selected == RESET) {
-                    if(Menu4[RESET].value == 1) {
+                    if(Menu4[RESET].value == 1) {   // controller settings only (the drive: Drive reset)
                         pdata_write(8);   // settings version check on next boot = all defaults
                         motorOff();
-                        motorReset();
                         delay(1000);
                         ESP.restart();
+                    }
+                } else if(menu4Selected == DRIVE_RESET) {
+                    const bool start = Menu4[DRIVE_RESET].value == 1;
+                    Menu4[DRIVE_RESET].value = 0;   // an action, not a setting
+                    if(start && commStatus == COMM_CONNECTED && drive_reset_supported(drive_type())) {
+                        drive_reset_run();   // takes over screen and bus, stays until the power goes
                     }
                 } else if(menu4Selected == DRIVE_RECOVERY) {
                     const bool start = Menu4[DRIVE_RECOVERY].value == 1;

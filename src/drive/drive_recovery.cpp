@@ -109,7 +109,7 @@ lv_obj_t* row(const lv_font_t* font, lv_color_t color, lv_coord_t y, lv_coord_t 
     return l;
 }
 
-void uiInit() {
+void uiInit(const char* title) {
     scr = lv_obj_create(nullptr);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
@@ -117,7 +117,7 @@ void uiInit() {
 
     const lv_coord_t top = LCD_CORNER_R > 0 ? 14 : 6;
     titleL = row(&lv_font_montserrat_20, lv_color_white(), top, 24);
-    lv_label_set_text(titleL, "Drive recovery");
+    lv_label_set_text(titleL, title);
     bodyL = row(&lv_font_montserrat_16, lv_color_white(), top + 32, LCD_HEIGHT / 2);
     detailL = row(&lv_font_montserrat_14, lv_color_hex(0xC8C8C8), 0, 20);
 
@@ -526,6 +526,81 @@ void waitForPress() {
 
 }
 
+// ---------------------------------------------------------------- drive reset ----
+// Writes the backend's DEFAULTS (hardcoded original values) back: each read first and only written
+// when different, then read back. Then the bus is shut and the screen stays: no write follows, and
+// the controller does not restart (a restart would connect and set the drive up again).
+void drive_reset_run() {
+    const DriveBackend& d = drive();
+    motorOff();               // stopped and servo off, the normal way (blocking)
+    modbus_wait_idle();
+    uiInit("Drive reset");
+    lv_label_set_text(hintL, "Please wait...");
+    show("Writing the drive's original settings back...");
+    openBus(d.bus.baud, d.bus.serialConfig, 1000);   // stored writes can take a while to answer
+    Serial.printf("drive reset: %s, %u settings\n", d.name, d.defaultCount);
+
+    int changed = 0, same = 0, failed = 0;
+    char failedNames[64] = "";
+    for(uint8_t i = 0; i < d.defaultCount; i++) {
+        const DriveDefault& def = d.defaults[i];
+        progress(i, d.defaultCount);
+        auto matches = [&def]() { return lastRead[0] == def.value[0] && (def.count < 2 || lastRead[1] == def.value[1]); };
+        if(def.readable && readReg(def.reg, def.count) == VALUE) {
+            if(matches()) {
+                same++;
+                Serial.printf("  %-28s %6d  original\n", def.name, (int16_t)def.value[0]);
+                continue;
+            }
+            Serial.printf("  %-28s %6d -> %d", def.name, (int16_t)lastRead[0], (int16_t)def.value[0]);
+        } else {
+            Serial.printf("  %-28s     ? -> %d", def.name, (int16_t)def.value[0]);
+        }
+        Answer w = NONE;
+        for(int attempt = 0; attempt < 3 && w != VALUE; attempt++) {
+            w = def.count == 2 ? transact(2, def.reg, def.value[0], def.value[1]) : writeReg(def.reg, def.value[0]);
+            if(w != VALUE) pumpFor(200);
+        }
+        // Refused, or read back as something else = failed. Not readable (silent) after an acked write: ok.
+        bool ok = w == VALUE;
+        if(ok && def.readable) {
+            const Answer back = readReg(def.reg, def.count);
+            ok = back == NONE || (back == VALUE && matches());
+        }
+        Serial.println(ok ? "  written" : "  FAILED");
+        if(ok) changed++;
+        else {
+            failed++;
+            if(failed <= 2) {   // names on screen, the rest on serial
+                const size_t n = strlen(failedNames);
+                snprintf(failedNames + n, sizeof(failedNames) - n, "%s%.24s", n ? ", " : "", def.name);
+            }
+        }
+    }
+    progress(d.defaultCount, d.defaultCount);
+    modbus_end();   // from here on nothing goes to the drive
+    Serial.printf("drive reset: %d written, %d already original, %d failed\n", changed, same, failed);
+
+    lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
+    char detail[128];
+    int n = snprintf(detail, sizeof(detail), "Written: %d, already original: %d", changed, same);
+    if(failed) snprintf(detail + n, sizeof(detail) - n, "\nFailed: %d (%s%s)", failed, failedNames, failed > 2 ? ", ..." : "");
+    lv_label_set_text(titleL, failed ? "Not all reset" : "Drive reset done");
+    lv_obj_set_style_text_color(titleL, failed ? lv_color_hex(0xFFD54A) : lv_color_hex(0x4AFF4A), 0);
+    show(failed ? "Some settings were refused. Switch the grinder off now."
+                : "The drive has its original settings. Switch the grinder off now.",
+         detail);
+    lv_label_set_text(hintL, "Next start with this controller sets the drive up again");
+    for(;;) {   // stays here until the power goes: no restart, no drive communication
+        pump();
+        delay(20);
+    }
+}
+
+bool drive_reset_supported(DriveType type) {
+    return drive_backend(type).defaultCount > 0;
+}
+
 bool drive_recovery_supported(DriveType type) {
     return type == DRIVE_JMC || type == DRIVE_TSE;
 }
@@ -534,7 +609,7 @@ void drive_recovery_run() {
     const bool jmc = drive_type() == DRIVE_JMC;
     motor_setRPM = 0;
     modbus_wait_idle();
-    uiInit();
+    uiInit("Drive recovery");
     lv_label_set_text(hintL, "Please wait...");
     Serial.printf("recovery: %s drive\n", jmc ? "JMC" : "TSE");
 

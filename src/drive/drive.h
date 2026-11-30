@@ -28,6 +28,17 @@
 #include "modbus.h"
 #include "../definitions.h"
 
+// A drive setting with the value it had before this firmware first set the drive up. Hardcoded
+// (from the manuals / a factory drive), never read from the drive: it may already be changed.
+// Written back by Advanced > Drive reset (drive_reset_run).
+struct DriveDefault {
+    uint16_t reg;
+    uint8_t count;        // words: 1 or 2
+    uint16_t value[2];
+    bool readable;        // false: write only (no read-before / read-back)
+    const char* name;
+};
+
 // Order = value stored in the "Drive type" menu item. Append only.
 enum DriveType : uint8_t { DRIVE_TSE = 0, DRIVE_JMC = 1, DRIVE_RT = 2, DRIVE_TYPE_COUNT };
 
@@ -106,7 +117,8 @@ struct DriveBackend {
     // Blocking, only while connected
     bool (*off)();                                  // stop, servo off
     void (*sleep)();                                // before deep sleep (after off); nullptr = nothing
-    void (*factoryReset)();                         // "Reset default"; nullptr = nothing
+    const DriveDefault* defaults;                   // Drive reset: original values, in write order
+    uint8_t defaultCount;                           // 0 = no Drive reset for this drive
     void (*lost)();                                 // link lost: best-effort stop (nullptr = nothing)
 };
 
@@ -128,7 +140,6 @@ void motor_init(DriveType type);  // selects the backend and opens the bus
 bool do_comm();                    // engine: call every loop; true when an answer was processed
 bool motorOff();
 void motorSleep();
-void motorReset();
 bool Calibrate();                  // call continuously while CALIBRATING; true when finished
 
 const DriveBackend& drive();

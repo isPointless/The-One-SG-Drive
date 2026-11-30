@@ -53,6 +53,19 @@ constexpr uint8_t RPM_MAX_MISSES = 3;      // unanswered / refused rpm reads bef
 constexpr uint8_t RAMP_MAX_FAILURES = 3;   // rigidity write refused this often: stop trying until reconnect
 constexpr const char* FLAG_P0600 = JMC_P0600_FLAG;   // NVS: P06-00 checked once (read, or not readable)
 
+// ---------------------------------------------------------------- drive reset ----
+// Advanced > Drive reset: settings the setup changes whose grinder-factory value is known, back to
+// that value. Only these two are known (the original firmware's "Reset default" relied on them):
+// the SG98 drive comes in speed mode, without the "Save" word. P01-01 first, while "Save" is still
+// set (so it is stored, as the setup's writes are); then "Save" is cleared, so the next connect is
+// a first use again. The other setup registers (P01-02/03/21, P02-03/04, P05-00..03/10/11) keep the
+// values this firmware wrote: their grinder-factory values are unknown, and a manual default may
+// not be what the grinder shipped with.
+constexpr DriveDefault DEFAULTS[] = {
+    {R::CONTROL_MODE, 1, {1},    true, "P01-01 control mode"},
+    {R::STORE,        2, {0, 0}, true, "0x1010 Save word"},
+};
+
 // ---------------------------------------------------------------- setup ----
 // Saving. Since the original firmware, the first connect writes "Save" to 0x1010 and then the
 // setup; the drive keeps it from then on (P01-01 torque mode only takes effect after a drive
@@ -346,12 +359,6 @@ void sleep() {
     }
 }
 
-void factoryReset() {   // as the original firmware's "Reset default"
-    writeConfirm(R::CONTROL_MODE, 1);                 // back to speed mode
-    writeMultipleConfirm(R::STORE, 2, 0, 0);          // clear the "Save" word
-    writeConfirm(R::MODE, 3);                         // CiA402 speed mode
-    sleep();
-}
 }
 
 const DriveBackend DRIVE_BACKEND_JMC = {
@@ -373,5 +380,5 @@ const DriveBackend DRIVE_BACKEND_JMC = {
     probe, identify,
     S_COUNT, setupRequest, setupReply, connected,
     nullptr, runStart, nextWrite, written, nextPoll, polled,
-    off, sleep, factoryReset, nullptr,
+    off, sleep, DEFAULTS, sizeof(DEFAULTS) / sizeof(DEFAULTS[0]), nullptr,
 };

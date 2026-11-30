@@ -59,6 +59,7 @@ enum Menu4Items {     // Advanced
     SETMOTORDIR,      // 0 = normal, 1 = reversed (sign of every speed command, not a drive register)
     SETDRIVETYPE,
     DRIVE_RECOVERY,   // action: find a drive other firmware set to another baud rate (JMC, TSE only)
+    DRIVE_RESET,      // action: drive settings back to their original values (JMC, TSE only)
     RESET,
     NUM_MENU4_ITEMS
 };

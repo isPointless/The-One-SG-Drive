@@ -115,18 +115,56 @@ The station listens all the time and follows the board under test, which is the 
 a live log and commands (`h` = help, `v` = frame log), and its START LED shows the state
 (slow blink = listening, fast = testing, on = pass, triple blink = fail).
 
-## TSE drive setup (done by the grinder manufacturer)
+## TSE drive (TSE-B-D-100-KFM, as it ships)
 
-The drive leaves the factory set up like this; the firmware only checks it:
+The firmware drives the TSE as the drive ships and changes none of its parameters. Measured on a
+KFM drive (bench sessions Oct 2026, original controller capture):
 
-- PA71 = 1 (slave id), PA72 = 96 (9600 baud), PA73 = 0 (8N2)
-- SON / speed-select functions removed from DI1..DI4 (P3-0..P3-3: only 0, 2..6 allowed),
-  P3-15..19 = 0, P3-30 = P3-31 = 0
-- stored PA24 = 0 and PA53 = 0; set acceleration/deceleration with PA40/PA41
+- PA71 = 1, PA72 = 96 (9600), PA73 = 0 (8N2); PA1/PA2 = 6 / 0x1F5C, PA62 = 4
+- PA4 = 1 (speed), PA22 = 1 (internal speeds), PA23 = 5000, PA24 = -1000, PA25 = 0, PA53 = 0
+- DI1..DI4 functions (P3-0..3) = 1/2/3/4, forced inputs P3-15..19 = 0/2/0/0/0, P3-30/31 = 0/0
 
-The firmware checks the drive identity (PA1/PA2, PA62, PA71..73) and the input setup before it
-writes anything. All runtime writes use the volatile (RAM) addresses, so nothing is written to the
-drive's EEPROM. An unsafe input setup shows "Drive setup check failed".
+Writes (manual 8.4.6): a PA parameter at its own address goes to EEPROM; at PA + 0x80 it goes to
+RAM only, "to improve the life of EEPROM". Only the PA group has RAM addresses; P3 writes are
+always EEPROM.
+
+Control, all in RAM: enable = PA53 "servo forced enable" (0x00B5), speed = PA25 (0x0099). P3-16 = 2
+forces SP1, which selects internal speed 2 (PA25); PA24 (internal speed 1, -1000) is never selected
+or written. After a power-off both are 0 again, so the drive always powers up unarmed. Start:
+enable at 0 rpm, a full read-back, then the speed. Stop: speed 0, enable off. Reversing passes
+through standstill with the enable off. Normal grinding is a negative speed. Normal operation
+writes nothing to EEPROM.
+
+Unarmed check at connect, before anything else: the original controller enables with forced SON
+(P3-15 = 1) and runs on PA24 (P3-16 = 0); SON is in EEPROM, so a drive it left running powers up
+armed. PA53 stored as 1 does the same. Only what is wrong gets its safe value written (EEPROM: it
+stays), and is read back. Then the factory setup above is checked; anything else shows "Drive
+setup check failed" and nothing else is written.
+
+Settings check (`PARAMS` in `drive_tse.cpp`), at every connect, printed on serial (115200):
+required ones (PA4 = 1, PA22 = 1, PA23 >= 2500, P3-17..19 = 0, P3-30/31 = 0) are stored with the
+needed value when different (EEPROM, once, then read back; PA4 asks for a drive restart); wiring
+(no input active) refuses the drive; the rest (PA24/25, PA34/35, PA40/41, PA55, PA74, P3-0..3) is
+printed only. `WRITE_SETTINGS = false` refuses instead of writing. The PA55 meaning (input active
+level) is a guess from a garbled manual table.
+
+## Drive reset (Advanced, JMC and TSE)
+
+Puts back the settings this firmware changes on the drive, to their grinder-factory values
+(`DEFAULTS` in `drive_jmc.cpp` / `drive_tse.cpp`). Only settings whose grinder-factory value is
+known are in the list: hardcoded, never read from the drive (it may already be changed), and no
+drive-manual defaults (a manual default may not be how the grinder shipped). Each is read first and
+only written when different, then read back. Then the RS485 bus is shut and the
+screen stays until the power goes: no further write and no restart (a restart would connect and
+set the drive up again). Code: `drive_reset_run()` in `drive_recovery.cpp`.
+
+- JMC: P01-01 = 1 (speed mode), then the 0x1010 Save word cleared (next connect = first use), as
+  the original firmware's "Reset default". The other setup registers (P01-02/03/21, P02-03/04,
+  P05-00..03/10/11) keep this firmware's values: their grinder-factory values are unknown. Add them
+  here once a log of an untouched SG98 drive shows them (tool-jmc-probe-v1).
+- TSE: PA53, PA4, PA22, PA23, P3-15..19, P3-30/31 as measured on a KFM drive in the grinder.
+
+"Reset default" only resets the controller's own settings.
 
 ## Code map
 
@@ -148,7 +186,8 @@ src/
     drive_tse.cpp      TSE (new grinder)      } each: register map, probe, setup steps,
     drive_jmc.cpp      JMC (original SG98)    } writes for a command, telemetry, stop
     drive_rt.cpp       RT (original SG98)     }
-    drive_recovery.cpp "Drive recovery": finds a JMC / TSE set to another baud rate, sets 9600
+    drive_recovery.cpp "Drive recovery": finds a JMC / TSE set to another baud rate, sets 9600;
+                       "Drive reset": drive settings back to their original values
 web-flasher/           browser flasher page (published by .github/workflows/flasher.yml)
 tools/                 build ID, flasher packaging, flasher drawing
 ```
@@ -232,10 +271,20 @@ The GPL allows selling boards with this firmware. Whoever sells them (including 
 
 ## Not done yet (ideas for later)
 
-- **Drive-side stop on lost communication for RT and JMC.** TSE stops by itself when the controller
-  goes quiet (PA74 = 1, set at every connect). RT and JMC keep running at their last command until
-  the controller reconnects (the connect zeroes speed and torque first). Both drives may have a
-  comm-timeout parameter; it needs finding in the manuals and a test on each drive before use.
+- **Drive-side stop on lost communication.** No drive stops by itself when the controller goes
+  quiet: RT, JMC and TSE keep their last command until the controller reconnects (the connect
+  zeroes the speed first). TSE PA74 = 1 should do it, but it was never tested on the KFM (an alarm
+  that needs a power cycle after every controller sleep would be worse), so it isn't set. RT and
+  JMC may have a comm-timeout parameter too; find it in the manuals and test on each drive first.
+- **TSE on hardware.** The TSE code follows the KFM bench sessions but hasn't run in this firmware
+  (V2 PCB not released). First session: connect, unarmed check after a power cut while running
+  (PA53 / SON), start/stop, reversal, torque limit writes (PA34/35 RAM, not used on the bench), and
+  calibration. Check first that PA53 = 1 (RAM) really enables the motor with the factory input
+  setup (DI1 = SON function, not wired): the manual says so, the bench sessions used SON instead.
+- **TSE torque reading.** 0x1007 reads fine (bench: -15 at 800 rpm, -12 at 300 rpm while grinding,
+  signed with the direction), but whether it is % of rated torque is unverified, and whole units
+  are coarse. Calibration measures idle per drive, so purge detection only depends on that through
+  its absolute floors (GRIND_MIN / EMPTY_MIN % rated) and the 90 % stall check.
 - **JMC 0x1010 "Save".** The original firmware writes it on first use and the drive keeps the setup
   from then on, so writes made while it is set end up in EEPROM. Whether that is a persistent
   "save mode" or a one-off store command is unknown (no JMC here). The connect now reads every

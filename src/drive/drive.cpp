@@ -342,11 +342,6 @@ void motorSleep() {
     if(commStatus == COMM_CONNECTED && active->sleep) active->sleep();
 }
 
-void motorReset() {
-    quiet();
-    if(commStatus == COMM_CONNECTED && active->factoryReset) active->factoryReset();
-}
-
 const DriveBackend& drive() {
     return *active;
 }

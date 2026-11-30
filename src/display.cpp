@@ -572,7 +572,7 @@ void itemValueText(int menuNum, int idx, char* buf, size_t n, lv_color_t* color)
         *color = ok ? ACCENT : YELLOW;
         return;
     }
-    if((menuNum == 1 && (idx == ABOUT || idx == MANUAL)) || (menuNum == 4 && (idx == RESET || idx == DRIVE_RECOVERY)) ||
+    if((menuNum == 1 && (idx == ABOUT || idx == MANUAL)) || (menuNum == 4 && (idx == RESET || idx == DRIVE_RECOVERY || idx == DRIVE_RESET)) ||
        (menuNum == 3 && idx == SAVE_SCALE)) return;
     if(it.options) {
         const int i = it.value - it.minValue;
@@ -688,6 +688,24 @@ void buildValue(int menuNum, int idx) {
         lv_label_set_long_mode(url, LV_LABEL_LONG_WRAP);   // a long link wraps in its column
         lv_obj_set_width(url, textW);
         lv_obj_set_pos(url, x, 84);
+        return;
+    }
+
+    if(menuNum == 4 && idx == DRIVE_RESET) {
+        // Rebuilt when the connection state changes (see refresh): it needs the connected drive
+        edgeText(label(FONT_L, WHITE, item.name), false, 8);
+        const bool connected = commStatus == COMM_CONNECTED;
+        lv_obj_t* body = label(FONT_S, connected ? WHITE : YELLOW,
+                               connected ? "Puts the drive's original settings\nback, then stops here. Switch the\ngrinder off after."
+                                         : "Connect the drive first.");
+        lv_obj_set_style_text_align(body, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 40 + UI_DY);
+        if(!connected) {
+            hint("Press or START = back");
+            return;
+        }
+        segments(LCD_HEIGHT - 6 - 32 - 18, safeWidth(LCD_HEIGHT - 6 - 32 - 18, 32, 10), 32, 2, item.options, FONT_M);
+        hint("Turn = choose      Press = confirm      START = cancel");
         return;
     }
 
@@ -1203,7 +1221,8 @@ void refresh() {
     if(menuNum) {
         want = enterMenu ? SCR_VALUE : SCR_MENU;
         key = enterMenu ? menuNum * 100 + selected : menuNum;
-        if(enterMenu && menuNum == 4 && selected == DRIVE_RECOVERY && commStatus == COMM_CONNECTED) key += 10000;
+        if(enterMenu && menuNum == 4 && (selected == DRIVE_RECOVERY || selected == DRIVE_RESET) &&
+           commStatus == COMM_CONNECTED) key += 10000;
     }
     const bool themeChanged = Menu1[THEME].value != appliedTheme;
     if(themeChanged) applyTheme(Menu1[THEME].value);   // live preview while choosing it
