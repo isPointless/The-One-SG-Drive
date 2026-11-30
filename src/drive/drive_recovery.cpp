@@ -7,7 +7,10 @@
 //  3. Write it, then look where the drive answers: at 9600 (took effect at once, as the manual
 //     says P00-24 does), still at the old rate (takes effect at the drive's restart), or nowhere
 //     (it went to a third rate: the table was wrong - search again and correct, up to 3 rounds).
-//     JMC: store it (0x1010 "Save") wherever it answers: Modbus writes are RAM-only otherwise.
+//     JMC: store it (0x1010 "Save") wherever it answers: Modbus writes are RAM-only otherwise -
+//     also when P00-24 can't be read back there (a write without the store did not survive the
+//     drive's restart in a v1.1.2 field report). P00-24 not readable: DanielC's table (0x0303).
+//     A later run learns the real table from where our last written value took the drive.
 //  4. Show what it found / wrote, ask for a drive restart (proves the stored value), wait for a
 //     press, restart the controller. A note in NVS carries the last write over to a next run.
 // Tested on the host against a simulated drive (manual / DanielC / other tables, immediate or
@@ -38,7 +41,11 @@ constexpr uint16_t JMC_REG_COMM = 0x2024;        // P00-24, hex address scheme (
 constexpr uint16_t JMC_REG_COMM_DEC = 24;        // P00-24, decimal scheme (DanielC's fallback read)
 constexpr uint16_t JMC_REG_STATUS = 0x6041;      // status word: only used to see if the drive is there
 constexpr uint16_t JMC_REG_STORE = 0x1010;       // CiA store parameters: "Save" = 0x6576 0x6173
-constexpr uint16_t JMC_COMM_MANUAL_9600 = 0x0002;   // manual table: 9600, no parity (factory value)
+// When P00-24 can't tell the table (not readable, or a value that doesn't match the rate the drive
+// answers on): DanielC's. The drives this is for were set by his tool, which talks to them at his
+// table's rates; a field report: answers at 115200 with n.0707 on the panel (manual: 7 = 25600).
+// v1.1.2 wrote the manual's 0x0002 here and the drive stayed at 115200: not again.
+constexpr int DEFAULT_OFFSET = 1;
 constexpr uint16_t TSE_REG_BAUD = 72;            // PA72 = baud / 100 (EEPROM address, not 72 + 0x80)
 constexpr uint16_t TSE_BAUD_9600 = 96;
 
@@ -200,6 +207,7 @@ Answer writeReg(uint16_t reg, uint16_t value) { return transact(1, reg, value); 
 // ---------------------------------------------------------------- recovery ----
 
 enum Outcome { NOT_FOUND, ALREADY_OK, RECOVERED, POWER_CYCLE, REFUSED, LOST,
+               STUCK,   // same rate as after the last run's write and restart: it did not take
                MOVED };   // internal: after the write it answers at neither 9600 nor the old rate
 
 struct Found {
@@ -226,6 +234,13 @@ bool probeJmc(Found& f) {
     }
     if(a == NONE && readReg(JMC_REG_STATUS) == NONE && readReg(JMC_REG_STORE, 2) == NONE) return false;
     f.found = true;
+    // The first request after a rate switch can get lost (the drive just heard us at another rate,
+    // a v1.1.2 field report: "unreadable" at 115200 while the status word answered): once more
+    if(readReg(JMC_REG_COMM) == VALUE) {
+        f.rawValid = true;
+        f.raw = lastRead[0];
+        return true;
+    }
     if(readReg(JMC_REG_COMM_DEC) == VALUE) {   // decimal address scheme (DanielC reads it as a fallback)
         f.rawValid = true;
         f.raw = lastRead[0];
@@ -300,6 +315,21 @@ WriteState writeState = NOT_WRITTEN;
 // P00-24 takes effect at once per the manual, but DanielC's tool says "power cycle the drive",
 // so both are handled. Either way the user restarts the drive afterwards: that is the proof
 // the stored value is the right one (the normal app then connects at 9600 by itself).
+// Is the drive at the rate the bus is open at? Any valid answer counts; the first request after a
+// rate switch may get lost, so twice. JMC: the status word (P00-24 itself may not answer).
+bool present(bool jmc, uint16_t reg) {
+    for(int i = 0; i < 2; i++) {
+        if(jmc ? readReg(JMC_REG_STATUS) != NONE : readReg(reg) != NONE) return true;
+    }
+    return false;
+}
+
+// P00-24 / PA72 at the open rate: VALUE / EXCEPTION / NONE, a lost first request tolerated
+Answer readSetting(uint16_t reg) {
+    const Answer a = readReg(reg);
+    return a != NONE ? a : readReg(reg);
+}
+
 Outcome apply(bool jmc, const Found& f, uint16_t target) {
     const Framing normal = jmc ? JMC_FRAMINGS[0] : TSE_FRAMINGS[0];
     char detail[48];
@@ -319,13 +349,13 @@ Outcome apply(bool jmc, const Found& f, uint16_t target) {
     do {
         pumpFor(100);
         openBus(TARGET_BAUD, normal.config);
-        if(readReg(f.reg) == VALUE || (jmc && readReg(JMC_REG_STATUS) != NONE)) {
-            Serial.printf("recovery: answers at 9600 now (readback 0x%04X)\n", lastRead[0]);
+        if(present(jmc, f.reg)) {
+            Serial.printf("recovery: answers at 9600 now\n");
             if(jmc) jmcStore(TARGET_BAUD, normal.config);
             return RECOVERED;
         }
         openBus(f.baud, f.framing.config);
-        const Answer r = readReg(f.reg);
+        const Answer r = readSetting(f.reg);
         if(r == VALUE) {
             Serial.printf("recovery: still at the old rate, readback 0x%04X\n", lastRead[0]);
             // Unchanged = refused (in silence). Changed = accepted, active at the drive's
@@ -335,6 +365,13 @@ Outcome apply(bool jmc, const Found& f, uint16_t target) {
             return POWER_CYCLE;
         }
         if(r == EXCEPTION) oldException = true;
+        if(jmc && present(true, f.reg)) {
+            // Still here, the setting can't be read back: no verdict. Store it anyway - a write
+            // without a store did not survive the drive's restart (v1.1.2 field report).
+            Serial.printf("recovery: still at the old rate, P00-24 not readable: storing unverified\n");
+            jmcStore(f.baud, f.framing.config);
+            return POWER_CYCLE;
+        }
     } while(millis() - start < 3000);
 
     // Answers at the old rate but the register can't be read back there: can't verify it
@@ -395,13 +432,15 @@ int learnOffset(uint16_t raw, uint16_t mask, uint32_t baud) {
 
 // Across runs (a drive that only switches at its restart): what was written last, at which rate
 // the drive was then, and where the baud digit sits. Kept in NVS; small and harmless if stale.
+// NOTE_VERSION: notes of earlier firmware (v1.1.2 wrote 0x0002 by the manual's table) are ignored.
+constexpr uint16_t NOTE_VERSION = 2;
 struct Note { bool valid; uint16_t value; uint16_t mask; uint32_t baud; };
 
 Note loadNote() {
     Preferences p;
     Note n = {false, 0, 0, 0};
     if(!p.begin("drvrecov", true)) return n;
-    n.valid = p.getBool("valid", false);
+    n.valid = p.getBool("valid", false) && p.getUShort("version", 0) == NOTE_VERSION;
     n.value = p.getUShort("value", 0);
     n.mask = p.getUShort("mask", 0);
     n.baud = p.getULong("baud", 0);
@@ -413,6 +452,7 @@ void saveNote(uint16_t value, uint16_t mask, uint32_t baud) {
     Preferences p;
     if(!p.begin("drvrecov", false)) return;
     p.putBool("valid", true);
+    p.putUShort("version", NOTE_VERSION);
     p.putUShort("value", value);
     p.putUShort("mask", mask);
     p.putULong("baud", baud);
@@ -425,12 +465,25 @@ Outcome recoverJmc(Found& first, uint16_t& target) {
     if(first.baud == TARGET_BAUD && !first.framing.parity) return ALREADY_OK;
 
     Found f = first;
+    uint16_t base = f.raw;   // the word whose baud digit(s) get the 9600 code
     uint16_t mask = 0x000F;
-    int offset = 0;
+    int offset = DEFAULT_OFFSET;
     const Note note = loadNote();
-    if(!f.rawValid) {
-        Serial.printf("recovery: P00-24 unreadable: factory value\n");
-    } else if(note.valid && f.raw == note.value && f.baud == note.baud) {
+    // The last run wrote at this same rate and the drive is still here, not showing that value:
+    // after the restart it asked for, the change did not take (or the drive wasn't restarted)
+    bool repeat = note.valid && note.baud == f.baud && (!f.rawValid || f.raw != note.value);
+    int learned = INT_MIN;
+
+    if(note.valid && f.baud != note.baud && (!f.rawValid || f.raw == note.value) &&
+       (learned = learnOffset(note.value, note.mask, f.baud)) != INT_MIN) {
+        // Our earlier write took effect (at the restart) and the drive landed here: that rate and
+        // the digit written give the real table, readable or not
+        offset = learned;
+        mask = note.mask;
+        base = note.value;
+        Serial.printf("recovery: earlier value 0x%04X landed on %lu baud: table offset %d\n", note.value,
+                      (unsigned long)f.baud, offset);
+    } else if(f.rawValid && note.valid && f.raw == note.value && f.baud == note.baud) {
         // Our own value from an earlier run, still at the rate it was written at: it waits for
         // the drive's restart. Store it (again) and have the drive restarted.
         target = f.raw;
@@ -438,35 +491,34 @@ Outcome recoverJmc(Found& first, uint16_t& target) {
         Serial.printf("recovery: P00-24 = 0x%04X written by an earlier run, waiting for a drive restart\n", f.raw);
         jmcStore(f.baud, f.framing.config);
         return POWER_CYCLE;
-    } else if(note.valid && f.raw == note.value && (offset = learnOffset(f.raw, note.mask, f.baud)) != INT_MIN) {
-        // Our own value, but the drive restarted onto another rate than 9600: wrong table
-        mask = note.mask;
-        Serial.printf("recovery: earlier value 0x%04X landed on %lu baud: table offset %d\n", f.raw, (unsigned long)f.baud, offset);
+    } else if(!f.rawValid) {
+        // Not readable: DanielC's table, his own "9600" word (0x0303)
+        base = 0x0000;
+        mask = 0x0F0F;
+        Serial.printf("recovery: P00-24 unreadable: DanielC's table\n");
     } else if((mask = baudMask(f.raw, manualCode(f.baud))) != 0) {
         offset = 0;   // the manual's table
     } else if((mask = baudMask(f.raw, manualCode(f.baud) + 1)) != 0) {
         offset = 1;   // DanielC's table
-    } else if((offset = learnOffset(f.raw, 0x000F, f.baud)) != INT_MIN) {
-        mask = 0x000F;   // no known table fits: .0 is the baud digit, its offset is what it is
+    } else if((learned = learnOffset(f.raw, 0x000F, f.baud)) != INT_MIN) {
+        offset = learned;   // no known table fits: .0 is the baud digit, its offset is what it is
+        mask = 0x000F;
     } else {
-        // Nothing fits at all: a value that waits for a restart (written by something else)
-        target = f.raw;
-        writeState = ALREADY_IN;
-        Serial.printf("recovery: P00-24 = 0x%04X does not match %lu baud: pending value\n", f.raw, (unsigned long)f.baud);
-        jmcStore(f.baud, f.framing.config);
-        return POWER_CYCLE;
+        // The value doesn't match the rate it answers on (something else wrote one that waits for
+        // a restart). Don't keep it: the baud digit by DanielC's table, its mirror in .2 along.
+        mask = 0x000F | (((f.raw >> 8) & 0xF) == (f.raw & 0xF) ? 0x0F00 : 0);
+        Serial.printf("recovery: P00-24 = 0x%04X does not match %lu baud: DanielC's table\n", f.raw, (unsigned long)f.baud);
     }
 
     for(int round = 0; round < MAX_ROUNDS; round++) {
-        if(!f.rawValid) target = JMC_COMM_MANUAL_9600;
-        else {
-            target = setNibbles(f.raw, mask, manualCode(TARGET_BAUD) + offset);
-            if(f.framing.parity) target &= ~0x00F0;   // .1 = 0: no parity (DanielC never sets parity)
-        }
-        Serial.printf("recovery: round %d: P00-24 = 0x%04X at %lu baud, offset %d -> 0x%04X\n", round + 1, f.raw,
-                      (unsigned long)f.baud, offset, target);
+        target = setNibbles(base, mask, manualCode(TARGET_BAUD) + offset);
+        if(f.framing.parity) target &= ~0x00F0;   // .1 = 0: no parity (DanielC never sets parity)
+        Serial.printf("recovery: round %d: P00-24 = %s0x%04X at %lu baud, offset %d -> 0x%04X%s\n", round + 1,
+                      f.rawValid ? "" : "(unreadable) ", f.raw, (unsigned long)f.baud, offset, target,
+                      repeat ? " (again: last run's change did not take)" : "");
         saveNote(target, mask, f.baud);
         const Outcome o = apply(true, f, target);
+        if(o == POWER_CYCLE && repeat) return STUCK;
         if(o != MOVED) return o;
 
         // Switched, but to a third rate: find it. Where it went tells the real table.
@@ -480,10 +532,11 @@ Outcome recoverJmc(Found& first, uint16_t& target) {
             return RECOVERED;
         }
         Serial.printf("recovery: it went to %lu baud %s\n", (unsigned long)f.baud, f.framing.name);
-        if(!f.rawValid) return LOST;
         offset = learnOffset(written, writtenMask, f.baud);   // the digit we wrote took it there
         if(offset == INT_MIN) return LOST;
         mask = writtenMask;
+        base = written;
+        repeat = false;
     }
     return LOST;
 }
@@ -645,6 +698,10 @@ void drive_recovery_run() {
             body = jmc ? "Unlock on the drive panel (F13.unL = 2) and run this again."
                        : "Set PA72 to 96 on the drive's panel.";
             break;
+        case STUCK:   // written and stored again; the last run's change did not survive the restart
+            title = "Change did not stick"; color = yellow;
+            body = "Turn the drive off for 15 s, then on. Still no connection: set F13.unL = 2 on its panel, run again.";
+            break;
         case LOST:
         case MOVED:
             title = "Drive went quiet"; color = yellow;
@@ -690,7 +747,7 @@ void drive_recovery_run() {
     // A power cycle restarts drive and controller together: the normal app then connects at 9600.
     // Restarting only the controller would leave the drive on the old rate.
     lv_label_set_text(hintL, notSaved ? "Drive off 15 s, then on again"
-                             : o == RECOVERED || o == POWER_CYCLE || o == LOST ? "Drive off 15 s, then on: it connects by itself"
+                             : o == RECOVERED || o == POWER_CYCLE || o == LOST || o == STUCK ? "Drive off 15 s, then on: it connects by itself"
                                                                                : "Press = restart controller");
     pump();
 
