@@ -57,10 +57,9 @@ constexpr uint32_t JMC_BAUDS[] = {9600, 115200, 19200, 38400, 57600, 4800, 2400,
 constexpr uint32_t TSE_BAUDS[] = {9600, 19200, 38400, 57600, 115200};   // DanielC's TSE choices
 
 struct Framing { uint32_t config; const char* name; bool parity; };
-// 8N2 first: the drive's factory framing (P00-24.1 = 0: no parity, 2 stop bits), and 2 stop bits
-// suit a drive set to 1 as well. 8N1 after it: the normal JMC link runs 8N1 against the factory
-// setting at 9600, but at 115200 parameter reads stayed silent in a field report (v1.1.3).
-constexpr Framing JMC_FRAMINGS[] = {{SERIAL_8N2, "8N2", false}, {SERIAL_8N1, "8N1", false},
+// 8N1 first: what DanielC's firmware (and the normal JMC link) runs at every rate - his baud tool
+// changed these drives at 115200 8N1. 8N2 (the drive's factory framing, P00-24.1 = 0) after it.
+constexpr Framing JMC_FRAMINGS[] = {{SERIAL_8N1, "8N1", false}, {SERIAL_8N2, "8N2", false},
                                     {SERIAL_8E1, "8E1", true}, {SERIAL_8O1, "8O1", true}};
 constexpr Framing TSE_FRAMINGS[] = {{SERIAL_8N2, "8N2", false}};   // PA73 is not touched by DanielC
 
@@ -469,6 +468,23 @@ void saveNote(uint16_t value, uint16_t mask, uint32_t baud) {
     p.end();
 }
 
+// Before touching P00-24, what DanielC's connect (and ours) sends first: control word 1 (servo off)
+// and the "Save" word. His baud tool wrote the same 0x0303 to the same 0x2024 at 115200 8N1 after
+// these and it took; v1.1.3 wrote it without them and it did not survive the restart. Either the
+// Save word arms storing for the writes after it (cleared at power-off), or the control word opens
+// parameter access over Modbus - both are covered.
+constexpr uint16_t JMC_REG_CONTROL = 0x6040;
+Answer prepCw = NONE, prepSave = NONE;
+
+void prepareJmc(const Found& f) {
+    openBus(f.baud, f.framing.config, 1000);   // storing can take a while before the reply
+    present(true, 0);
+    prepCw = writeReg(JMC_REG_CONTROL, 1);
+    prepSave = transact(2, JMC_REG_STORE, 0x6576, 0x6173);
+    Serial.printf("recovery: control word 1: %s, Save: %s\n", prepCw == VALUE ? "ack" : "no ack",
+                  prepSave == VALUE ? "ack" : "no ack");
+}
+
 // Diagnosis on the result screen (no serial needed): at the rate the drive was found, a P01 parameter
 // and P00-24, read with 2 and with 1 stop bit. Shows whether parameter reads fail at that rate in
 // general, only P00-24, or only with one framing.
@@ -503,7 +519,8 @@ Outcome recoverJmc(Found& first, uint16_t& target) {
     if(first.baud == TARGET_BAUD && !first.framing.parity) return ALREADY_OK;
 
     Found f = first;
-    runDiag(f);
+    prepareJmc(f);
+    runDiag(f);   // after the preparation: P00-24 may answer now
     if(!f.rawValid) {   // P00-24 answers with the other framing: use that one from here on
         for(int i = 0; i < diag.rows; i++) {
             if(diag.row[i].p0024 < 0) continue;
@@ -582,6 +599,7 @@ Outcome recoverJmc(Found& first, uint16_t& target) {
             return RECOVERED;
         }
         Serial.printf("recovery: it went to %lu baud %s\n", (unsigned long)f.baud, f.framing.name);
+        prepareJmc(f);
         offset = learnOffset(written, writtenMask, f.baud);   // the digit we wrote took it there
         if(offset == INT_MIN) return LOST;
         mask = writtenMask;
@@ -715,6 +733,7 @@ void drive_recovery_run() {
     uiInit("Drive recovery");
     diag = Diag();
     writeAck = NONE;
+    prepCw = prepSave = NONE;
     lv_label_set_text(hintL, "Please wait...");
     Serial.printf("recovery: %s drive\n", jmc ? "JMC" : "TSE");
 
@@ -787,9 +806,12 @@ void drive_recovery_run() {
         auto add = [&](const char* fmt, auto... v) {
             if(n >= 0 && n < (int)sizeof(detail)) n += snprintf(detail + n, sizeof(detail) - n, fmt, v...);
         };
+        auto okv = [](Answer a) { return a == VALUE ? "ok" : a == EXCEPTION ? "err" : "-"; };
         if(writeState == NOT_WRITTEN) add("\nNothing written");
         else if(writeState == ALREADY_IN) add("\nWaiting for drive restart%s", save);
-        else add("\nWrote %s: %s%s", wrote, ack, save);
+        else if(jmc) add("\nCW %s, Save %s, %s %s, Save %s", okv(prepCw), okv(prepSave), wrote, okv(writeAck),
+                         storeState == STORE_OK ? "ok" : storeState == STORE_FAIL ? "-" : "n/a");
+        else add("\nWrote %s: %s", wrote, ack);
         auto val = [](char* buf, size_t len, int v) {
             if(v == -1) snprintf(buf, len, "-");
             else if(v == -2) snprintf(buf, len, "err");
