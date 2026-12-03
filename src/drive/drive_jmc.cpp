@@ -157,6 +157,12 @@ uint8_t rampFailures = 0;
 enum class Save : uint8_t { UNKNOWN, ON, OFF };
 Save save = Save::UNKNOWN;    // the 0x1010 "Save" word as read / last written
 bool storedNow = false;       // a store setting was written at this connect: "Save" stays on
+// Plain report on serial for the EEPROM test (TEST BRANCH): what boot found, what a run wrote
+Save saveAtBoot = Save::UNKNOWN;
+uint8_t storedCount = 0;      // settings stored at this connect
+int32_t bootSpeedLimit = -1, bootTorqueCmd = -1;   // P05-02 / P05-03 as the drive powered up (-1 = not read)
+uint8_t runWrites = 0;        // writes since the run started (start + stop)
+bool runReported = true;
 bool restartNeeded = false;   // a [restart] setting was written at this connect
 bool fwdLimitZero = false;    // S_ID_LIMIT_FWD read 0
 uint16_t rpmReg = R::SPEED_ACTUAL;
@@ -167,8 +173,12 @@ void reset() {
     cw = rigidity = speedLimit = torqueCmd = limitFwd = limitRev = -1;
     rampFailures = 0;
     stopMethodsRead = -1;
-    save = Save::UNKNOWN;
+    save = saveAtBoot = Save::UNKNOWN;
     storedNow = false;
+    storedCount = 0;
+    bootSpeedLimit = bootTorqueCmd = -1;
+    runWrites = 0;
+    runReported = true;
     restartNeeded = false;
     fwdLimitZero = false;
     rpmReg = R::SPEED_ACTUAL;
@@ -223,6 +233,8 @@ Step setupReply(uint8_t step, const Request& q, Reply r) {
         const Setting& s = SETUP_REGS[(step - S_SETUP) / 2];
         if((step - S_SETUP) % 2 == 0) {   // read back: equal = nothing to write. Signed values compare as the 16-bit word.
             if(s.reg == R::STOP_METHODS) stopMethodsRead = r == Reply::OK ? lastRead[0] : -1;
+            if(s.reg == R::SPEED_LIMIT && r == Reply::OK) bootSpeedLimit = (int16_t)lastRead[0];
+            if(s.reg == R::TORQUE_CMD && r == Reply::OK) bootTorqueCmd = (int16_t)lastRead[0];
             if(s.once && r == Reply::NONE && pdata_get_flag(FLAG_QSTOP)) return Step::go(step + 2);   // written before
             return r == Reply::OK && lastRead[0] == (uint16_t)setupValue(s.reg) ? Step::go(step + 2) : Step::next();
         }
@@ -233,7 +245,7 @@ Step setupReply(uint8_t step, const Request& q, Reply r) {
             return Step::go(step);   // now the setting itself
         }
         Serial.printf("JMC setup: 0x%04X = %d written%s\n", q.reg, q.v1, s.store ? " (stored)" : " (RAM)");
-        if(s.store) storedNow = true;
+        if(s.store) { storedNow = true; storedCount++; }
         if(s.restart) restartNeeded = true;
         if(s.once) pdata_set_flag(FLAG_QSTOP, 1);
         return Step::next();
@@ -269,6 +281,7 @@ Step setupReply(uint8_t step, const Request& q, Reply r) {
             if(r == Reply::OK && lastRead[0] == SAVE_HI && lastRead[1] == SAVE_LO) save = Save::ON;
             else if(r == Reply::OK && lastRead[0] == 0 && lastRead[1] == 0) save = Save::OFF;
             else save = Save::UNKNOWN;
+            saveAtBoot = save;
             Serial.printf("JMC: Save word %s\n", save == Save::ON ? "on" : save == Save::OFF ? "off" : "unknown");
             return Step::next();
         case S_SAVE_CLEAR:   // not acknowledged: tried again at the next connect, nothing else depends on it
@@ -297,6 +310,16 @@ void connected() {
     limitFwd = torque();
     limitRev = -torque();
     if(restartNeeded) error = 8;   // first use / changed: the drive must be restarted
+    auto saveName = [](Save v) { return v == Save::ON ? "ON" : v == Save::OFF ? "OFF" : "UNREADABLE"; };
+    Serial.printf("JMC EEPROM test: boot found the Save word %s. Settings stored now: %u. Save word now: %s%s\n",
+                  saveName(saveAtBoot), storedCount, saveName(save),
+                  save == Save::OFF ? " (grinding writes go to RAM only)" : " (cleared at the next boot)");
+    if(bootSpeedLimit >= 0 && bootTorqueCmd >= 0)   // while stopped these hold the grind values, in RAM
+        Serial.printf("JMC EEPROM test: the drive powered up with speed limit %ld, torque command %ld: %s\n",
+                      (long)bootSpeedLimit, (long)bootTorqueCmd,
+                      bootSpeedLimit == 0 && bootTorqueCmd == 0 ? "0 / 0, grinding was not stored (good)"
+                                                                : "NOT 0: these were stored");
+    if(restartNeeded) Serial.println("JMC EEPROM test: switch the grinder off and on now (drive restart)");
 }
 
 // A new run: the enable sequence again. Speed limit and torque command are what the drive has
@@ -304,6 +327,8 @@ void connected() {
 void runStart() {
     cw = -1;
     pollStep = 0;
+    runWrites = 0;
+    runReported = false;
 }
 
 // Start / stop by the control word (TEST BRANCH test/jmc-save-clear):
@@ -361,6 +386,12 @@ void written(const Request& q, Reply r) {
         return;
     }
     pollStep = 0;   // as the original: after a write, telemetry starts over with the status word
+    runWrites++;
+    if(q.reg == R::CONTROL_WORD && q.v1 == CW_SERVO_OFF && !runReported) {   // the stop of a run
+        runReported = true;
+        Serial.printf("JMC EEPROM test: run stopped. %u writes for start + stop. Save word %s\n", runWrites,
+                      save == Save::OFF ? "OFF: nothing stored" : "ON/unknown: these were stored");
+    }
     switch(q.reg) {
         case R::CONTROL_WORD: cw = q.v1; break;
         case R::RIGIDITY: rigidity = q.v1; error = 107; break;   // "Motor ramp" changed: restart the drive
