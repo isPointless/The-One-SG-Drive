@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" role="img" aria-label="A terminal running the serial monitor. Lines from the controller scroll by. Control+C stops it. The trash can closes the terminal. The log is saved in the logs folder." font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10Z" fill="#ffd54a"/></marker></defs>
+<rect width="760" height="300" rx="10" fill="#111"/>
+<rect x="20" y="20" width="560" height="260" rx="4" fill="#1e1e1e" stroke="#3c3c3c"/>
+<text x="32" y="40" fill="#e7e7e7" font-size="11" font-weight="600">TERMINAL</text>
+<line x1="32" y1="45" x2="90" y2="45" stroke="#e7e7e7"/>
+<g fill="none" stroke="#ccc" stroke-width="1.5"><path d="M524 30h12M526 30v12h8v-12M528 27h4"/><path d="M548 30l10 10M558 30l-10 10"/></g>
+<g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12">
+<text x="32" y="70" fill="#ccc">$ pio device monitor -e sg-drive-v1</text>
+<text x="32" y="90" fill="#888">--- Logging an output to logs/device-monitor-261203-101530.log</text>
+<text x="32" y="106" fill="#888">--- Quit: Ctrl+C | Menu: Ctrl+T | Help: Ctrl+T followed by Ctrl+H</text>
+<text x="32" y="130" fill="#ccc">JMC: Save word off</text>
+<text x="32" y="148" fill="#ccc">JMC EEPROM test: boot found the Save word OFF. Settings stored</text>
+<text x="32" y="164" fill="#ccc">  now: 0. Save word now: OFF (grinding writes go to RAM only)</text>
+<text x="32" y="188" fill="#ccc">JMC EEPROM test: run stopped. 3 writes for start + stop.</text>
+<text x="32" y="212" fill="#ccc">▌</text>
+</g>
+<g fill="#ffd54a" font-size="13" font-weight="600">
+<text x="596" y="96">Saved here,</text><text x="596" y="112" font-weight="400" font-size="12">in the logs folder</text>
+<text x="596" y="150">To stop: click in</text><text x="596" y="166">the terminal, press</text><text x="596" y="182">Ctrl + C</text>
+<text x="596" y="200" font-weight="400" font-size="12">(Mac too: Control,</text><text x="596" y="215" font-weight="400" font-size="12">not Command)</text>
+<text x="596" y="40">Trash can: closes</text><text x="596" y="56" font-weight="400" font-size="12">the terminal (stops too)</text>
+</g>
+<g stroke="#ffd54a" stroke-width="1.5" fill="none" marker-end="url(#b)"><path d="M592 92H520"/><path d="M592 104H520"/><path d="M592 36H540"/></g>
+</svg>

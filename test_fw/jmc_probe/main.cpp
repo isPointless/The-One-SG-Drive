@@ -1,5 +1,5 @@
 // TOOL - JMC register prober (env: tool-jmc-probe-v1, SG PCB V1). Separate firmware, never part of
-// the grinder build. Guide for users: docs/JMC_PROBE.md
+// the grinder build. Guide for users: docs/jmc-guide/3-probe.md (developer notes: docs/JMC_PROBE.md)
 //
 // Finds out which Modbus registers the JMC drive (original SG98) answers to, and which of them
 // accept a write. Nothing is tuned and nothing is changed:
@@ -17,6 +17,9 @@
 //      Never written: the CiA402 control word 0x6040 and the CiA301 save/restore objects 0x1010
 //      and 0x1011.
 //   Quick probe: ~50 key registers, read once with the current framing and once with 8N2.
+//   Everything scan ('a'): every address 0x0000..0xFFFF with a 50 ms timeout, late replies read
+//      again with 500 ms, then function 04 (read input registers) on every address that answered
+//      and on the key registers. Reads only; 'w' can follow on its results.
 //
 // Start: press START, or type 's' in the serial monitor (115200). START again (or 'x') stops.
 // Every line of the log is also meant to be pasted somewhere: one result per line, CSV at the end.
@@ -88,6 +91,17 @@ constexpr uint16_t GAP_MS = 10;           // quiet line before each request (as 
 constexpr uint16_t WRITE_PAUSE_MS = 60;   // after each write: some go to the drive's EEPROM
 bool verbose = false;
 
+// Everything scan ('a'): every address 0x0000..0xFFFF, so a short reply timeout and the Modbus
+// minimum gap. Addresses that answer after the short timeout (LATE) are read again at the end
+// with LATE_RECHECK_MS, so a timeout that turns out too short costs seconds, not registers.
+constexpr uint16_t ALL_TIMEOUT_MS = 50;
+constexpr uint16_t ALL_GAP_MS = 4;          // 3.5 characters at 9600 8N1 = 3.6 ms
+constexpr uint16_t LATE_RECHECK_MS = 500;
+uint16_t timeoutOverride = 0;               // 0 = the 't' setting
+uint16_t gapOverride = 0;                   // 0 = GAP_MS
+uint16_t timeoutMs() { return timeoutOverride ? timeoutOverride : TIMEOUTS[timeoutIdx]; }
+uint16_t gapMs() { return gapOverride ? gapOverride : GAP_MS; }
+
 // Address ranges of the read scan. One address at a time, never a block.
 struct Range { uint16_t from, to; const char* what; };
 const Range READ_RANGES[] = {
@@ -97,6 +111,22 @@ const Range READ_RANGES[] = {
     {0x1000, 0x10FF, "CiA301 objects (0x10xx)"},
     {0x6000, 0x60FF, "CiA402 objects (0x60xx)"},
 };
+// The everything scan: all of 0x0000..0xFFFF, in address order, labelled by what may live there
+const Range ALL_RANGES[] = {
+    {0x0000, 0x03E7, "0..999: parameters, decimal scheme (P05-10 = 510)"},
+    {0x03E8, 0x0833, "1000..2099: binary scheme without 0x2000? (P05-10 = 0x050A = 1290)"},
+    {0x0834, 0x0897, "2100..2199: monitor values (JAND manual: 2114 = actual speed)"},
+    {0x0898, 0x0FFF, "2200..4095: rest of the low area"},
+    {0x1000, 0x1FFF, "CiA301 communication objects (0x1010 Save, 0x1018 identity, 0x16xx/0x1Axx PDO maps)"},
+    {0x2000, 0x2FFF, "parameters, hex scheme 0x2GII (P05-10 = 0x2510; binary 0x250A / sub-index 0x250B)"},
+    {0x3000, 0x5FFF, "manufacturer area, nothing known"},
+    {0x6000, 0x6FFF, "CiA402 objects (0x6040.., 0x6502 supported modes)"},
+    {0x7000, 0xFFFF, "the rest"},
+};
+
+// Silent CiA objects get a 2-register read too (a 32-bit object may only answer that).
+// Only the two blocks where known objects live: everywhere it would double the scan time.
+bool ciaObject(uint32_t a) { return (a >= 0x1000 && a <= 0x10FF) || (a >= 0x6000 && a <= 0x60FF); }
 
 // Quick probe: the registers that matter for tuning and the swing question
 struct Key { uint16_t addr; uint8_t regs; const char* what; };
@@ -192,8 +222,18 @@ struct Hit {
     uint16_t v[2];
     uint8_t w10;
     uint8_t wExc;      // exception code of the last refused write
+    uint8_t f04;       // function 04 (read input registers) result (Res, 0xFF = not tried yet)
+    uint8_t f04Exc;
+    uint16_t v04;      // its first value
 };
-constexpr int MAX_HITS = 1500;
+constexpr int MAX_HITS = 3000;
+bool hitsFullWarned = false;
+
+// Addresses whose reply came after the timeout, read again at the end of the everything scan
+constexpr int MAX_LATE = 256;
+uint16_t lateAddrs[MAX_LATE];
+int lateAddrCount = 0;
+bool collectLate = false;
 Hit hits[MAX_HITS];
 int hitCount = 0;
 
@@ -247,20 +287,26 @@ struct Reply {
 
 void uiPump();   // display + buttons + serial, while waiting
 
+// Bytes on an idle line: a late reply to the previous request
+void checkLate() {
+    if(!bus.available()) return;
+    size_t late = 0;
+    while(bus.available()) { bus.read(); late++; }
+    if(!prevSilent) return;
+    prevSilent = false;   // counted once
+    lateCount++;
+    out.printf("LATE  0x%04X: %u bytes arrived after the %u ms timeout\n", prevAddr, (unsigned)late, timeoutMs());
+    if(collectLate && lateAddrCount < MAX_LATE &&
+       (lateAddrCount == 0 || lateAddrs[lateAddrCount - 1] != prevAddr))
+        lateAddrs[lateAddrCount++] = prevAddr;
+}
+
 // One request, one reply. expectLen = length of a normal (non-exception) reply.
 Reply transact(const uint8_t* req, size_t n, size_t expectLen, uint16_t addr) {
     Reply r = {};
-    // Bytes on an idle line: a late reply to the previous request
-    if(bus.available()) {
-        size_t late = 0;
-        while(bus.available()) { bus.read(); late++; }
-        if(prevSilent) {
-            lateCount++;
-            out.printf("LATE  0x%04X: %u bytes arrived after the %u ms timeout\n", prevAddr,
-                          (unsigned)late, TIMEOUTS[timeoutIdx]);
-        }
-    }
-    while((uint32_t)(micros() - lastBusUs) < GAP_MS * 1000UL) delayMicroseconds(200);
+    checkLate();
+    const uint32_t gapUs = max<uint32_t>(gapMs() * 1000UL, t35Us());   // never below the Modbus minimum
+    while((uint32_t)(micros() - lastBusUs) < gapUs) delayMicroseconds(200);
 
     bus.write(req, n);
     bus.flush();   // until the last stop bit is out (the UART drops DE after it)
@@ -279,7 +325,7 @@ Reply transact(const uint8_t* req, size_t n, size_t expectLen, uint16_t addr) {
         if(r.len >= expectLen) break;
         if(r.len > 0 && (uint32_t)(micros() - lastRx) > t35Us() + 1000) break;   // short frame ended
         if(r.len == 0) {
-            if(millis() - t0 > TIMEOUTS[timeoutIdx]) break;
+            if(millis() - t0 > timeoutMs()) break;
             uiPump();
         }
     }
@@ -299,8 +345,9 @@ Reply transact(const uint8_t* req, size_t n, size_t expectLen, uint16_t addr) {
     return r;
 }
 
-Reply readRegs(uint16_t addr, uint8_t count) {
-    uint8_t f[8] = {SLAVE, 0x03, (uint8_t)(addr >> 8), (uint8_t)addr, 0, count};
+// fn 0x03 = read holding registers, 0x04 = read input registers (same frame layout)
+Reply readRegs(uint16_t addr, uint8_t count, uint8_t fn = 0x03) {
+    uint8_t f[8] = {SLAVE, fn, (uint8_t)(addr >> 8), (uint8_t)addr, 0, count};
     const size_t n = finish(f, 6);
     Reply r = transact(f, n, 5 + 2 * count, addr);
     if(r.res == Res::OK && r.b[2] != 2 * count) r.res = Res::BAD;
@@ -341,6 +388,8 @@ void regName(uint16_t a, char* out, size_t n) {
         snprintf(out, n, "P%02u-%02u dec", a / 100, a % 100);
     } else if(a >= 2100 && a <= 2199) {
         snprintf(out, n, "d%02u dec", a - 2100);
+    } else if(a < 0x0A00 && (a & 0xFF) < 100) {
+        snprintf(out, n, "P%02u-%02u bin?", a >> 8, a & 0xFF);   // 0x0GII binary: P05-10 = 0x050A
     } else {
         snprintf(out, n, "obj %04X", a);
     }
@@ -352,7 +401,7 @@ void printReply(const char* tag, uint16_t addr, uint8_t regs, const Reply& r, co
     out.printf("%-5s 0x%04X %5u %-14s %ur  ", tag, addr, addr, name, regs);
     switch(r.res) {
         case Res::OK:
-            if(r.b[1] == 0x03) {
+            if(r.b[1] == 0x03 || r.b[1] == 0x04) {
                 for(int i = 0; i < regs; i++) {
                     const uint16_t v = regValue(r, i);
                     out.printf("= %d (0x%04X)  ", (int16_t)v, v);
@@ -555,7 +604,7 @@ void eraseSaved() {
 
 void printSettings() {
     out.printf("# bus: %lu baud %s, slave %u, reply timeout %u ms, gap %u ms\n",
-                  (unsigned long)BAUDS[baudIdx], FRAMINGS[framingIdx].name, SLAVE, TIMEOUTS[timeoutIdx], GAP_MS);
+                  (unsigned long)BAUDS[baudIdx], FRAMINGS[framingIdx].name, SLAVE, timeoutMs(), gapMs());
 }
 
 // Is a drive there at all? Status word, three tries.
@@ -569,60 +618,78 @@ bool driveAnswers() {
     return write06(0x6040, 1).res == Res::OK;
 }
 
-uint32_t rangeTotal() {
-    uint32_t n = 0;
-    for(const Range& rg : READ_RANGES) n += rg.to - rg.from + 1;
-    return n;
+uint32_t rangeTotal(const Range* ranges, int n) {
+    uint32_t total = 0;
+    for(int i = 0; i < n; i++) total += ranges[i].to - ranges[i].from + 1;
+    return total;
 }
 
-void readScan() {
-    const uint32_t total = rangeTotal();
+int findHit(uint16_t a) {
+    for(int i = 0; i < hitCount; i++) if(hits[i].addr == a) return i;
+    return -1;
+}
+
+void addHit(uint16_t a, uint8_t regs, const Reply& r) {
+    if(findHit(a) >= 0) return;   // the LATE re-check may find one again
+    if(hitCount >= MAX_HITS) {
+        if(!hitsFullWarned) out.printf("!! more than %d addresses answered: later ones are only in the log\n", MAX_HITS);
+        hitsFullWarned = true;
+        return;
+    }
+    Hit& h = hits[hitCount++];
+    h.addr = a;
+    h.regs = regs;
+    h.v[0] = regValue(r, 0);
+    h.v[1] = regs == 2 ? regValue(r, 1) : 0;
+    h.w06 = h.w10 = h.f04 = 0xFF;
+    h.wExc = h.f04Exc = 0;
+    h.v04 = 0;
+}
+
+// One address: function 03, 1 register; a 2-register read as well where a 32-bit object may hide
+Res scanAddress(uint16_t a, const char* tag) {
+    Reply r = readRegs(a, 1);
+    uint8_t regs = 1;
+    if(r.res == Res::EXC || (ciaObject(a) && r.res == Res::SILENT)) {
+        const Reply r2 = readRegs(a, 2);
+        if(r2.res == Res::OK) {
+            if(r.res == Res::EXC) printReply(tag, a, 1, r, "(1 register refused)");
+            r = r2;
+            regs = 2;
+        }
+    }
+    if(r.res == Res::OK) addHit(a, regs, r);
+    if(r.res != Res::SILENT || verbose) printReply(tag, a, regs, r);
+    return r.res;
+}
+
+// Per-address worst case (silent): request on the wire + reply timeout + gap
+uint32_t silentCostUs() { return charUs() * 8 + (timeoutMs() + gapMs()) * 1000UL; }
+
+void scanRanges(const Range* ranges, int nRanges, const char* title) {
+    const uint32_t total = rangeTotal(ranges, nRanges);
     hitCount = 0;
+    hitsFullWarned = false;
     lateCount = 0;
+    lateAddrCount = 0;
     uint32_t done = 0, nOk = 0, nExc = 0, nSilent = 0, nBad = 0;
-    const uint32_t worstMin = total * (TIMEOUTS[timeoutIdx] + GAP_MS + 20) / 60000 + 1;
-    out.printf("\n# ==== READ SCAN: %lu addresses, one at a time (at most ~%lu min) ====\n",
+    const uint32_t worstMin = (uint32_t)((uint64_t)total * silentCostUs() / 60000000ULL) + 1;
+    out.printf("\n# ==== %s: %lu addresses, one at a time (at most ~%lu min) ====\n", title,
                   (unsigned long)total, (unsigned long)worstMin);
     printSettings();
     out.println("# columns: READ  hex  decimal  name  registers  result");
     showState("Reading registers", "START = stop");
 
-    for(const Range& rg : READ_RANGES) {
+    for(int ri = 0; ri < nRanges && !stopRequested; ri++) {
+        const Range& rg = ranges[ri];
         out.printf("\n# --- 0x%04X..0x%04X (%u..%u): %s ---\n", rg.from, rg.to, rg.from, rg.to, rg.what);
         uint32_t bOk = 0, bExc = 0, bSilent = 0, bBad = 0;
-        const bool cia = (rg.from >= 0x1000 && rg.from < 0x2000) || rg.from >= 0x6000;   // CiA objects
         for(uint32_t a = rg.from; a <= rg.to && !stopRequested; a++) {
-            Reply r = readRegs(a, 1);
-            uint8_t regs = 1;
-            // A 32-bit object may only answer a 2-register read: try that where it can matter
-            if(r.res == Res::EXC || (cia && r.res == Res::SILENT)) {
-                const Reply r2 = readRegs(a, 2);
-                if(r2.res == Res::OK) {
-                    if(r.res == Res::EXC) printReply("READ", a, 1, r, "(1 register refused)");
-                    r = r2;
-                    regs = 2;
-                }
-            }
-            switch(r.res) {
-                case Res::OK:
-                    nOk++; bOk++;
-                    printReply("READ", a, regs, r);
-                    if(hitCount < MAX_HITS) {
-                        Hit& h = hits[hitCount++];
-                        h.addr = a;
-                        h.regs = regs;
-                        h.v[0] = regValue(r, 0);
-                        h.v[1] = regs == 2 ? regValue(r, 1) : 0;
-                        h.w06 = h.w10 = 0xFF;
-                        h.wExc = 0;
-                    }
-                    break;
-                case Res::EXC: nExc++; bExc++; printReply("READ", a, regs, r); break;
-                case Res::BAD: nBad++; bBad++; printReply("READ", a, regs, r); break;
-                default:
-                    nSilent++; bSilent++;
-                    if(verbose) printReply("READ", a, regs, r);
-                    break;
+            switch(scanAddress(a, "READ")) {
+                case Res::OK: nOk++; bOk++; break;
+                case Res::EXC: nExc++; bExc++; break;
+                case Res::BAD: nBad++; bBad++; break;
+                default: nSilent++; bSilent++; break;
             }
             done++;
             if(done % 8 == 0 || a == rg.to) {
@@ -640,13 +707,114 @@ void readScan() {
                 flushLog();
             }
         }
-        if(stopRequested) break;
     }
+    // A late reply to the very last request: wait for it, it would go unnoticed otherwise
+    const uint32_t w0 = millis();
+    while(millis() - w0 < LATE_RECHECK_MS) uiPump();
+    checkLate();
     saveHits();
-    out.printf("\n# READ SCAN %s: %lu addresses, answered %lu, refused %lu, silent %lu, damaged %lu, late %lu\n",
+    out.printf("\n# %s %s: %lu addresses, answered %lu, refused %lu, silent %lu, damaged %lu, late %lu\n", title,
                   stopRequested ? "STOPPED" : "DONE", (unsigned long)done, (unsigned long)nOk, (unsigned long)nExc,
                   (unsigned long)nSilent, (unsigned long)nBad, (unsigned long)lateCount);
     out.printf("# %d addresses with a value saved to flash (for 'w')\n", hitCount);
+}
+
+void readScan() {
+    scanRanges(READ_RANGES, sizeof(READ_RANGES) / sizeof(READ_RANGES[0]), "READ SCAN");
+}
+
+// Addresses that answered after the short timeout, again with a long one
+void lateRecheck() {
+    if(lateAddrCount == 0) {
+        out.println("\n# no late replies: the short timeout was long enough");
+        return;
+    }
+    timeoutOverride = LATE_RECHECK_MS;
+    gapOverride = GAP_MS;
+    out.printf("\n# ==== LATE RE-CHECK: %d addresses answered after %u ms, read again with %u ms ====\n",
+               lateAddrCount, ALL_TIMEOUT_MS, LATE_RECHECK_MS);
+    showState("Re-reading late addresses", "START = stop");
+    for(int i = 0; i < lateAddrCount && !stopRequested; i++) {
+        scanAddress(lateAddrs[i], "RLATE");
+        showProgress(i + 1, lateAddrCount, "late");
+        uiPump();
+    }
+    if(lateAddrCount >= MAX_LATE)
+        out.printf("!! more than %d late addresses: the rest were not re-checked (raise ALL_TIMEOUT_MS)\n", MAX_LATE);
+    saveHits();
+}
+
+// Function 04 (read input registers): every address that answered 03, plus the key registers
+// (silent ones too: a register that is silent on 03 but answers 04 is exactly what we look for)
+void fn04Pass() {
+    timeoutOverride = 0;   // the normal timeout ('t'): only a few hundred requests
+    gapOverride = 0;
+    const int keyCount = sizeof(KEYS) / sizeof(KEYS[0]);
+    out.printf("\n# ==== FUNCTION 04 (read input registers): %d addresses that answered 03, + key registers ====\n",
+               hitCount);
+    printSettings();
+    out.println("# columns: F04  hex  decimal  name  registers  result   (03 value for comparison)");
+    showState("Function 04", "START = stop");
+    uint32_t ok = 0, exc = 0, silent = 0, bad = 0, differs = 0, only04 = 0;
+    auto count = [&](Res res) {
+        if(res == Res::OK) ok++;
+        else if(res == Res::EXC) exc++;
+        else if(res == Res::BAD) bad++;
+        else silent++;
+    };
+    const int total = hitCount + keyCount + 1;
+    for(int i = 0; i < hitCount && !stopRequested; i++) {
+        Hit& h = hits[i];
+        const Reply r = readRegs(h.addr, h.regs, 0x04);
+        h.f04 = (uint8_t)r.res;
+        if(r.res == Res::EXC) h.f04Exc = r.exc;
+        char note[40] = "";
+        if(r.res == Res::OK) {
+            h.v04 = regValue(r, 0);
+            const bool same = h.v04 == h.v[0] && (h.regs == 1 || regValue(r, 1) == h.v[1]);
+            if(!same) differs++;
+            snprintf(note, sizeof(note), "(03: %d%s)", (int16_t)h.v[0], same ? "" : ", DIFFERS");
+        }
+        printReply("F04", h.addr, h.regs, r, note[0] ? note : nullptr);
+        count(r.res);
+        if(i % 25 == 24) { saveHits(); flushLog(); }
+        showProgress(i + 1, total, "fn 04");
+        showCounts(ok, exc, silent, bad);
+        uiPump();
+    }
+    // Key registers, and P00-24 (silent on 03 but writable on the JMC): only those 03 didn't answer
+    for(int i = 0; i <= keyCount && !stopRequested; i++) {
+        const uint16_t a = i < keyCount ? KEYS[i].addr : 0x2024;
+        const uint8_t regs = i < keyCount ? KEYS[i].regs : 1;
+        const char* what = i < keyCount ? KEYS[i].what : "P00-24 comm settings";
+        if(findHit(a) >= 0) continue;
+        const Reply r = readRegs(a, regs, 0x04);
+        char note[64];
+        snprintf(note, sizeof(note), "%s (03: no value)%s", what, r.res == Res::OK ? "  << ONLY ON 04" : "");
+        printReply("F04", a, regs, r, note);
+        count(r.res);
+        if(r.res == Res::OK) only04++;
+        showProgress(hitCount + i + 1, total, "fn 04");
+        showCounts(ok, exc, silent, bad);
+        uiPump();
+    }
+    saveHits();
+    out.printf("\n# FUNCTION 04 %s: answered %lu (value differs from 03: %lu, only on 04: %lu), refused %lu, silent %lu, damaged %lu\n",
+               stopRequested ? "STOPPED" : "DONE", (unsigned long)ok, (unsigned long)differs, (unsigned long)only04,
+               (unsigned long)exc, (unsigned long)silent, (unsigned long)bad);
+}
+
+// 'a': every address 0x0000..0xFFFF (function 03), late ones again, then function 04. Reads only.
+void allScan() {
+    timeoutOverride = ALL_TIMEOUT_MS;
+    gapOverride = ALL_GAP_MS;
+    collectLate = true;
+    scanRanges(ALL_RANGES, sizeof(ALL_RANGES) / sizeof(ALL_RANGES[0]), "EVERYTHING SCAN");
+    collectLate = false;
+    if(!stopRequested) lateRecheck();
+    if(!stopRequested) fn04Pass();
+    timeoutOverride = gapOverride = 0;
+    if(!stopRequested) out.println("# nothing was written. 'w' runs the write-back test on these results, 'c' prints the table");
 }
 
 // Drive state from the status word: never write while the servo is enabled
@@ -746,7 +914,7 @@ void printCsv() {
         return;
     }
     out.println("\n----- CSV BEGIN -----");
-    out.println("addr_hex,addr_dec,name,regs,value,value_hex,i32,write06,write10,write_exc");
+    out.println("addr_hex,addr_dec,name,regs,value,value_hex,i32,write06,write10,write_exc,read04,read04_value,read04_exc");
     for(int i = 0; i < hitCount; i++) {
         const Hit& h = hits[i];
         char name[20];
@@ -754,8 +922,10 @@ void printCsv() {
         char i32[16] = "";
         if(h.regs == 2) snprintf(i32, sizeof(i32), "%ld", (long)(int32_t)(((uint32_t)h.v[0] << 16) | h.v[1]));
         auto wr = [](uint8_t w) { return w == 0xFF ? "-" : resName((Res)w); };
-        out.printf("0x%04X,%u,%s,%u,%d,0x%04X,%s,%s,%s,%02X\n", h.addr, h.addr, name, h.regs, (int16_t)h.v[0],
-                      h.v[0], i32, wr(h.w06), wr(h.w10), h.wExc);
+        char v04[8] = "";
+        if(h.f04 == (uint8_t)Res::OK) snprintf(v04, sizeof(v04), "%d", (int16_t)h.v04);
+        out.printf("0x%04X,%u,%s,%u,%d,0x%04X,%s,%s,%s,%02X,%s,%s,%02X\n", h.addr, h.addr, name, h.regs, (int16_t)h.v[0],
+                      h.v[0], i32, wr(h.w06), wr(h.w10), h.wExc, wr(h.f04), v04, h.f04Exc);
     }
     out.println("----- CSV END -----");
 }
@@ -804,6 +974,7 @@ void help() {
     out.println("#   s  full probe: read scan, then write-back test  (START button does the same)");
     out.println("#   q  quick probe: ~50 key registers, with 8N1 and 8N2 (1 minute)");
     out.println("#   r  read scan only        w  write-back test only (uses the saved read results)");
+    out.println("#   a  everything scan: every address 0x0000..0xFFFF, then function 04 (~70 min, reads only)");
     out.println("#   c  print results as CSV  v  verbose on/off (also list silent addresses)");
     out.println("#   f  next framing (8N1/8N2/8E1/8O1)   b  next baud   t  next reply timeout");
     out.println("#   d  print the saved log again (everything earlier runs printed, also after a reboot)");
@@ -821,7 +992,7 @@ void run(char c) {
         out.full = false;
     }
     out.printf("\n# ===== run '%c', %lu s after power-on =====\n", c, (unsigned long)(millis() / 1000));
-    if(c == 's' || c == 'r' || c == 'q' || c == 'w') {
+    if(c == 's' || c == 'r' || c == 'q' || c == 'w' || c == 'a') {
         showState("Looking for the drive...", "START = stop");
         out.println("\n# looking for the drive...");
         if(!driveAnswers()) {
@@ -839,6 +1010,7 @@ void run(char c) {
         case 'r': readScan(); break;
         case 'w': writeScan(); break;
         case 'q': quickProbe(); break;
+        case 'a': allScan(); break;
         default: break;
     }
     running = false;
@@ -881,7 +1053,7 @@ void loop() {
     const char c = pendingCmd;
     pendingCmd = 0;
     switch(c) {
-        case 's': case 'r': case 'w': case 'q': run(c); lastPrompt = millis(); break;
+        case 's': case 'r': case 'w': case 'q': case 'a': run(c); lastPrompt = millis(); break;
         case 'c': printCsv(); break;
         case 'd': dumpLog(); break;
         case 'e': {

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 170" role="img" aria-label="The PlatformIO buttons in the blue status bar, from left: Home, Build, Upload, Clean, Test, Serial Monitor, New Terminal. Use New Terminal." font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<rect width="760" height="170" rx="10" fill="#111"/>
+<rect x="20" y="40" width="720" height="44" rx="4" fill="#007acc"/>
+<g fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M70 66l12-12 12 12M75 64v12h14v-12"/>
+ <path d="M160 64l7 7 13-15"/>
+ <path d="M240 62h20M252 54l8 8-8 8"/>
+ <path d="M322 53h16M326 53v18h8v-18M324 49h12"/>
+ <path d="M404 50h12M406 50v8l-6 14h20l-6-14v-8"/>
+ <path d="M484 58a8 8 0 0 1 16 0v6h-16z M488 64v8M496 64v8"/>
+ <rect x="562" y="50" width="26" height="22" rx="2"/><path d="M567 56l5 5-5 5M576 66h7"/>
+</g>
+<text x="626" y="67" fill="#fff" font-size="15">env:Default</text>
+<g fill="#ddd" font-size="14" text-anchor="middle">
+ <text x="82" y="112">Home</text><text x="170" y="112">Build</text><text x="250" y="112">Upload</text>
+ <text x="330" y="112">Clean</text><text x="410" y="112">Test</text><text x="492" y="112">Serial</text><text x="492" y="128">Monitor</text>
+</g>
+<rect x="540" y="92" width="72" height="44" rx="6" fill="#2bb04a"/>
+<text x="576" y="110" fill="#fff" font-size="14" font-weight="700" text-anchor="middle">New</text>
+<text x="576" y="127" fill="#fff" font-size="14" font-weight="700" text-anchor="middle">Terminal</text>
+<text x="576" y="158" fill="#2bb04a" font-size="13" font-weight="700" text-anchor="middle">use this one</text>
+<text x="20" y="26" fill="#ffd54a" font-size="14" font-weight="600">The blue bar at the very bottom of VS Code (icons may look slightly different):</text>
+<text x="20" y="158" fill="#999" font-size="12">The other buttons are not needed: this guide types the commands.</text>
+</svg>

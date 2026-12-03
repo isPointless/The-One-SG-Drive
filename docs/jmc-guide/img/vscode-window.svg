@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 470" role="img" aria-label="VS Code window with the parts named: activity bar on the left with Explorer, Source Control, Extensions and PlatformIO; terminal at the bottom; blue status bar at the very bottom with the branch name and the PlatformIO buttons" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10Z" fill="#ffd54a"/></marker></defs>
+<rect width="760" height="470" rx="10" fill="#111"/>
+<!-- window -->
+<rect x="150" y="20" width="460" height="400" rx="6" fill="#1e1e1e" stroke="#444"/>
+<rect x="150" y="20" width="460" height="22" rx="6" fill="#323233"/>
+<circle cx="164" cy="31" r="4" fill="#ff5f57"/><circle cx="177" cy="31" r="4" fill="#febc2e"/><circle cx="190" cy="31" r="4" fill="#28c840"/>
+<text x="380" y="35" fill="#ccc" font-size="11" text-anchor="middle">The-One-SG-Drive - Visual Studio Code</text>
+<!-- activity bar -->
+<rect x="150" y="42" width="40" height="356" fill="#333"/>
+<g fill="none" stroke="#c5c5c5" stroke-width="2">
+ <path d="M162 54h12l5 5v15h-17z"/>                                   <!-- explorer -->
+ <circle cx="168" cy="96" r="6"/><path d="M172 100l6 6"/>             <!-- search -->
+ <circle cx="164" cy="130" r="3"/><circle cx="176" cy="122" r="3"/><circle cx="164" cy="146" r="3"/><path d="M164 133v10M176 125c0 8-12 6-12 14"/> <!-- source control -->
+ <rect x="161" y="166" width="7" height="7"/><rect x="170" y="166" width="7" height="7"/><rect x="161" y="175" width="7" height="7"/><rect x="172" y="161" width="7" height="7" transform="rotate(15 175 164)"/> <!-- extensions -->
+</g>
+<!-- platformio ant head -->
+<g transform="translate(170 214)"><circle r="9" fill="#f5822a"/><circle cx="-3.5" cy="-1" r="2" fill="#333"/><circle cx="3.5" cy="-1" r="2" fill="#333"/><path d="M-5-8l-4-6M5-8l4-6" stroke="#f5822a" stroke-width="2"/></g>
+<!-- sidebar + editor -->
+<rect x="190" y="42" width="120" height="250" fill="#252526"/>
+<text x="198" y="58" fill="#bbb" font-size="10">EXPLORER</text>
+<g fill="#ccc" font-size="10"><text x="204" y="78">▸ docs</text><text x="204" y="94">▸ src</text><text x="204" y="110">▸ test_fw</text><text x="204" y="126">  platformio.ini</text><text x="204" y="142">  README.md</text></g>
+<g fill="#6a9955" font-size="10"><text x="322" y="66">; platformio.ini</text></g>
+<g fill="#9cdcfe" font-size="10"><text x="322" y="82">[env:sg-drive-v1]</text></g>
+<!-- terminal panel -->
+<rect x="190" y="292" width="420" height="106" fill="#1e1e1e" stroke="#3c3c3c"/>
+<text x="200" y="308" fill="#e7e7e7" font-size="10" font-weight="600">TERMINAL</text>
+<line x1="200" y1="312" x2="252" y2="312" stroke="#e7e7e7"/>
+<text x="200" y="332" fill="#ccc" font-size="11" font-family="ui-monospace, Menlo, Consolas, monospace">$ pio run -e sg-drive-v1 -t upload</text>
+<text x="200" y="348" fill="#4ec9b0" font-size="11" font-family="ui-monospace, Menlo, Consolas, monospace">Writing at 0x0004a000... (42 %)</text>
+<!-- status bar -->
+<rect x="150" y="398" width="460" height="22" fill="#007acc"/>
+<text x="160" y="413" fill="#fff" font-size="11">⎇ test/jmc-save-clear</text>
+<g fill="none" stroke="#fff" stroke-width="1.6">
+ <path d="M318 410l5-5 5 5M320 409v6h6v-6"/>
+ <path d="M340 410l3 3 6-7"/>
+ <path d="M362 409h9M367 405l4 4-4 4"/>
+ <path d="M384 404h8M386 404v10h4v-10"/>
+ <path d="M404 407a4 4 0 0 1 8 0v3h-8z M406 410v4M410 410v4"/>
+ <rect x="424" y="403" width="12" height="10" rx="1"/><path d="M427 406l2 2-2 2M431 410h3"/>
+</g>
+<text x="446" y="413" fill="#fff" font-size="10">env:Default</text>
+<!-- callouts -->
+<g fill="#ffd54a" font-size="13" font-weight="600">
+ <text x="10" y="62">Explorer: the files</text>
+ <text x="10" y="138">Source Control</text>
+ <text x="10" y="154" font-weight="400" font-size="11">(to download = clone)</text>
+ <text x="10" y="178">Extensions</text>
+ <text x="10" y="194" font-weight="400" font-size="11">(to install PlatformIO)</text>
+ <text x="10" y="226">PlatformIO</text>
+ <text x="10" y="242" font-weight="400" font-size="11">(orange ant head)</text>
+ <text x="626" y="330">Terminal:</text>
+ <text x="626" y="346" font-weight="400" font-size="11">commands and</text>
+ <text x="626" y="360" font-weight="400" font-size="11">the serial monitor</text>
+ <text x="10" y="452">Branch name: click to switch</text>
+ <text x="390" y="452">PlatformIO buttons (next picture)</text>
+</g>
+<g stroke="#ffd54a" stroke-width="1.5" fill="none" marker-end="url(#a)">
+ <path d="M135 58H158"/><path d="M110 134H158"/><path d="M90 174H158"/><path d="M90 222H158"/>
+ <path d="M622 326H585"/><path d="M90 440L170 418"/><path d="M420 440L380 420"/>
+</g>
+</svg>

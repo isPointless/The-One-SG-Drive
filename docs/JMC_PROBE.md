@@ -1,12 +1,7 @@
-# JMC probe: find out what your drive answers to
+# JMC probe: developer notes
 
-For SG98 owners with the **JMC** servo drive and the **SG PCB V1** controller board.
-
-We don't have a JMC drive ourselves, and it is picky about which settings it lets us read and
-change. This little test program asks your drive about every setting, one at a time, and writes
-down what happens. You send us that log, and we know what we're working with.
-
-**It does not tune or change anything.** The motor never turns.
+User guide (setup, running, fetching the results): [jmc-guide/3-probe.md](jmc-guide/3-probe.md).
+Firmware: `test_fw/jmc_probe/main.cpp`, env `tool-jmc-probe-v1`.
 
 ## What it does, in short
 
@@ -24,128 +19,6 @@ down what happens. You send us that log, and we know what we're working with.
 A full run takes **up to about 30 minutes**. There is also a **quick probe** of about 50 important
 settings that takes about a minute.
 
-## What you need
-
-- Your SG98 with the JMC drive and the SG PCB V1 controller board, powered as normal.
-- A USB-C cable from the controller board to your computer.
-- A computer with [VS Code](https://code.visualstudio.com/) and the
-  [PlatformIO extension](https://platformio.org/install/ide?install=vscode).
-- This repository, opened in VS Code (*File > Open Folder*).
-
-## Step by step
-
-### 1. Close every serial monitor
-
-Only one program can use the USB port at a time. Close any open serial monitor in PlatformIO, the
-Arduino IDE, the web flasher page, `screen`, and so on. If uploading or logging says the port is
-**busy**, this is why.
-
-### 2. Put the probe firmware on the board
-
-Open a terminal in VS Code (*Terminal > New Terminal*) and run:
-
-```sh
-pio run -e tool-jmc-probe-v1 -t upload
-```
-
-The screen now says **JMC probe** and **Ready**, and the START button LED is on.
-
-> `pio` not found? Use the PlatformIO terminal instead: click the PlatformIO icon (ant head) in
-> the left bar, then *Quick Access > Miscellaneous > New Terminal*.
-
-### 3. Open the serial monitor
-
-In the same terminal:
-
-```sh
-pio device monitor -e tool-jmc-probe-v1
-```
-
-This is where you type commands and watch the probe work. Every 10 seconds you'll see:
-
-```
-# press START or type 's' in the serial monitor to start the probe  ('h' = help, 'q' = quick probe)
-```
-
-You don't need to save anything from this window: the board saves everything itself, and step 6
-collects it into a file.
-
-### 4. Run the quick probe first (1 minute)
-
-Click in the terminal and type **`q`**. No Enter needed. It reads about 50 important settings,
-once with the normal bus settings (8N1) and once with 8N2. Wait for `# QUICK PROBE DONE`.
-
-### 5. Run the full probe (up to ~30 minutes)
-
-Press the **START button** on the grinder, or type **`s`** in the terminal. The screen shows how far
-it is and how many addresses answered. The START LED blinks while it runs.
-
-To stop early, press START again or type **`x`**. Stopping is safe.
-
-Wait until the grinder's screen says **Done**.
-
-> **Computer went to sleep, or the cable came loose?** Nothing is lost: the board keeps going on
-> its own power and saves everything as it goes. You only miss the live view. To keep watching
-> during a long run, stop the computer from sleeping: on Windows set *Settings > System > Power &
-> battery > Screen and sleep* to **Never**; on a Mac put `caffeinate -i` in front of the monitor
-> command; on Linux turn off automatic suspend. Plug a laptop into its charger.
-
-### 6. Collect the results into files
-
-Close the serial monitor first: press **Ctrl+C** in the terminal (only one program can use the
-port). Then run:
-
-```sh
-pio run -e tool-jmc-probe-v1 -t fetch
-```
-
-This reads everything the probe saved on the board and writes two files into the
-**`jmc-probe-results`** folder in the project:
-
-```
-Done. Send us these files:
-  .../The-One-SG-Drive/jmc-probe-results/jmc-probe-20261128-2215.log
-  .../The-One-SG-Drive/jmc-probe-results/jmc-probe-20261128-2215.csv
-```
-
-- **`.log`**: everything every probe run printed, line by line (the quick probe too).
-- **`.csv`**: the results table: one row per address that answered, with the write-back results.
-  It opens in Excel, Numbers or Google Sheets.
-
-It says *"no answer from the probe"*? The probe is still running: wait until the screen says
-**Done**, then run it again.
-
-### 7. Send us the files
-
-Send both files, plus a photo of the drive's display if it shows an alarm (`AL.xxx`).
-
-### 8. Put the grinder firmware back
-
-```sh
-pio run -e sg-drive-v1 -t upload
-```
-
-Your grinder settings and calibration are kept: the probe doesn't touch them.
-
-## Good to know
-
-- **Read-only options:** the quick probe (`q`) and the read scan (`r`) only read. If you'd rather
-  not write anything, run `r` instead of `s`. You can do the write test later with `w`: it uses the
-  read results saved on the board, even after a power cycle.
-- **What's saved on the board:** everything a run prints (the log), and the settings that
-  answered (for `w` and `c`). It's saved as it goes, so a stopped probe, a loose cable or a power
-  cut keeps everything up to that point. It uses a part of the flash the grinder firmware doesn't
-  use: your grinder settings are never touched. `e` (twice) clears it.
-- **Is the write test safe?** It writes each setting with the value the drive just reported, so
-  nothing should change. It reads every one back and warns (`!!`) if a value differs. It checks
-  the drive's status every 25 writes and stops if the drive reports a fault or the servo switches
-  on. Some drives store each write in their EEPROM; one write per setting is nothing for its
-  lifetime.
-- **Drive shows an alarm?** Write down the code, power-cycle the grinder, and send it along with
-  the log.
-- **"NO ANSWER from the drive":** check that the grinder is on and the drive cable is plugged in.
-  Then try another framing (`f`) or baud rate (`b`) and press START again.
-
 ## Commands
 
 Type the letter in the serial monitor:
@@ -155,6 +28,7 @@ Type the letter in the serial monitor:
 | `s` | Full probe: read scan, then write-back test (same as the START button) |
 | `q` | Quick probe: about 50 key settings, with 8N1 and 8N2 |
 | `r` | Read scan only |
+| `a` | Everything scan: every address, then function 04 (~70 minutes, reads only) |
 | `w` | Write-back test only (uses the saved read results) |
 | `c` | Print the results table (CSV) again |
 | `d` | Print the saved log again: everything earlier runs printed, also after a power cycle |
@@ -184,3 +58,15 @@ LATE  0x2288: 7 bytes arrived after the 250 ms timeout
   them.
 - `[12 ms]` is how long the drive took to start answering. `LATE` means the drive did answer,
   just after the timeout: raise it with `t`.
+
+Everything scan (`a`):
+
+- Reads 0x0000..0xFFFF with function 03, a 50 ms reply timeout and a 4 ms gap (never below
+  3.5 characters). Silent CiA objects in 0x10xx and 0x60xx also get a 2-register read.
+- `RLATE` lines: addresses that answered after 50 ms, read again with a 500 ms timeout.
+- `F04` lines: function 04 (read input registers) on every address that answered 03, compared with
+  the 03 value (`DIFFERS`), and on the key registers plus P00-24 that 03 didn't answer
+  (`<< ONLY ON 04`). The CSV gets `read04`, `read04_value` and `read04_exc` columns.
+- `bin?` in a name: the address read as `0x0GII` binary (P05-10 = 0x050A), one of the candidate
+  schemes.
+- Results saved by an older probe version can't be used by `w` after updating: run a scan again.
