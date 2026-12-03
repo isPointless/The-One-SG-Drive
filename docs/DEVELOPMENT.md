@@ -310,6 +310,13 @@ The GPL allows selling boards with this firmware. Whoever sells them (including 
   then on all writes are RAM only. Check on a drive: serial shows `JMC: Save word on/off/cleared`
   and `(stored)` / `(RAM)` per setup write; after the second boot a third boot must write nothing
   stored and find the Save word off.
+- **JMC start / stop by the control word** (same branch, untested). With Save off, the speed limit
+  (grind rpm) and torque command (torque setting, normal direction) stay loaded while stopped, so a
+  start is control word 7 + 0x0F and a stop is control word 3 alone (7 writes per grind -> 3).
+  Control word 3 is a CiA402 quick stop: the drive brakes per its forced-stop setting, P01-20 digit 3
+  (manual default 0 = as P01-20.0, dynamic brake; 1 = torque P01-21; 2 = ramp P01-22). Check on a
+  drive: stop time, the status word after a stop (no fault shown), and the GbW stop lag. With Save
+  on or unknown the old behaviour stays: speed limit and torque command zeroed at every stop.
 - **Engine rewrite check on hardware.** The drive code was restructured (one engine, a register map
   per drive) and compared against the old code in a host simulation: same registers, same order,
   except for telemetry timing. Worth one session per drive type on the bench.

@@ -49,6 +49,7 @@ constexpr int16_t CW_SERVO_OFF = 3;        // stopped
 constexpr int16_t CW_SWITCH_ON = 0x07;     // before enable
 constexpr int16_t CW_ENABLE = 0x0F;        // running
 
+constexpr int16_t MAX_RPM = 2000;          // the backend's maxRpm
 constexpr uint8_t RPM_MAX_MISSES = 3;      // unanswered / refused rpm reads before trying the other register
 constexpr uint8_t RAMP_MAX_FAILURES = 3;   // rigidity write refused this often: stop trying until reconnect
 constexpr const char* FLAG_P0600 = JMC_P0600_FLAG;   // NVS: P06-00 checked once (read, or not readable)
@@ -276,35 +277,53 @@ void connected() {
     if(restartNeeded) error = 8;   // first use / changed: the drive must be restarted
 }
 
-// A new run re-sends the start commands
+// A new run: the enable sequence again. Speed limit and torque command are what the drive has
+// (acknowledged): already loaded while stopped, the start is the control word only.
 void runStart() {
     cw = -1;
-    speedLimit = -1;
-    torqueCmd = 0;
     pollStep = 0;
 }
 
+// Start / stop by the control word (TEST BRANCH test/jmc-save-clear):
+//  - stop = control word 3 only. In CiA402 that is "quick stop" (bit 2 low), not just servo off: the
+//    drive brakes the way its forced-stop setting says (P01-20 digit 3). Torque command 0 on its own
+//    never braked (the motor coasted), so the old stop braked from this same write, two writes later.
+//  - while stopped the next normal start is loaded: speed limit = the grind rpm (setRPM), torque
+//    command = the torque setting in the normal direction. A start at that rpm is then 7 + 0x0F only.
+//  - only while the "Save" word is known off (RAM only): with Save on (or unknown) anything written
+//    may be stored, and the drive must power up with speed limit 0 and torque command 0. Then the
+//    stop zeroes both, as before, also before "Save" goes on for a Motor ramp change.
 Request nextWrite(int16_t rpm) {
     const int16_t t = torque();
     if(rpm == 0) {
-        if(torqueCmd != 0) return wr(R::TORQUE_CMD, 0);
-        if(speedLimit != 0) return wr(R::SPEED_LIMIT, 0);
-        if(cw != CW_SERVO_OFF) return wr(R::CONTROL_WORD, CW_SERVO_OFF);
+        if(cw != CW_SERVO_OFF) return wr(R::CONTROL_WORD, CW_SERVO_OFF);   // first: the stop itself
         // Settings changed in the menu (only while stopped)
-        if(rigidity != ramp() && rampFailures < RAMP_MAX_FAILURES && (state == IDLE || state == IDLE_GBW))   // [restart]: stored
+        const bool rampChange = rigidity != ramp() && rampFailures < RAMP_MAX_FAILURES && (state == IDLE || state == IDLE_GBW);
+        const bool mayStore = save != Save::OFF || rampChange;
+        if(mayStore) {   // only the safe zeros may end up stored
+            if(torqueCmd != 0) return wr(R::TORQUE_CMD, 0);
+            if(speedLimit != 0) return wr(R::SPEED_LIMIT, 0);
+        }
+        if(rampChange)   // [restart]: stored
             return save == Save::ON ? wr(R::RIGIDITY, ramp()) : wr2(R::STORE, SAVE_HI, SAVE_LO);
         if(limitFwd != t) return wr(R::TORQUE_LIMIT_FWD, t);
         if(limitRev != -t) return wr(R::TORQUE_LIMIT_REV, -t);
+        if(!mayStore) {   // load the next normal start
+            const int16_t speed = min<int16_t>(abs(setRPM), MAX_RPM);
+            const int16_t cmd = drive_direction() > 0 ? t : -t;
+            if(speedLimit != speed) return wr(R::SPEED_LIMIT, speed);
+            if(torqueCmd != cmd) return wr(R::TORQUE_CMD, cmd);
+        }
         return NO_REQUEST;
     }
-    // Running (forward > 0, reverse < 0). Enable only once the torque command has the right sign.
+    // Running (forward > 0, reverse < 0): speed limit and torque command (with the direction's sign)
+    // first, the enable last - a loaded start skips straight to it.
     const int16_t speed = abs(rpm);
     const int16_t cmd = rpm > 0 ? t : -t;
-    const bool signOk = rpm > 0 ? torqueCmd >= 0 : torqueCmd <= 0;
     if(speedLimit != speed) return wr(R::SPEED_LIMIT, speed);
-    if(cw != CW_SWITCH_ON && cw != CW_ENABLE && signOk) return wr(R::CONTROL_WORD, CW_SWITCH_ON);
-    if(cw == CW_SWITCH_ON && signOk) return wr(R::CONTROL_WORD, CW_ENABLE);
     if(torqueCmd != cmd) return wr(R::TORQUE_CMD, cmd);
+    if(cw != CW_SWITCH_ON && cw != CW_ENABLE) return wr(R::CONTROL_WORD, CW_SWITCH_ON);
+    if(cw == CW_SWITCH_ON) return wr(R::CONTROL_WORD, CW_ENABLE);
     return NO_REQUEST;
 }
 
@@ -402,7 +421,7 @@ const DriveBackend DRIVE_BACKEND_JMC = {
     "JMC",
     // baud, framing, reply timeout, min gap after reply, idle poll, run poll (ms)
     {9600, SERIAL_8N1, 200, 10, 400, 40},
-    2000,
+    MAX_RPM,
     1,      // torque limit in %
     10,     // 0x6077 is in 0.1 %
     true,   // rigidity level via "Motor ramp"
