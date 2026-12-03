@@ -8,4 +8,4 @@ For SG98 owners with the **JMC** servo drive who help us test. Do the parts in t
 3. [The probe: what does your drive answer to?](3-probe.md) About 35 minutes, mostly waiting.
 4. [The tuner: a steadier motor](4-tuner.md). About 30 minutes.
 
-Parts 3 and 4 work on the original SG98 remote (V1) only.
+All parts are for the original SG98 remote (V1).

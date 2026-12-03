@@ -1,6 +1,6 @@
 # 1. Setting up your computer
 
-For SG98 owners with the **JMC** drive. You do this once. After it, you can put test firmware on
+For SG98 owners with the **JMC** drive and the original SG98 remote (V1). You do this once. After it, you can put test firmware on
 your grinder's controller and save what it reports.
 
 **You need:** a computer (Windows, Mac or Linux), a USB-C cable that carries data (not a
@@ -64,13 +64,18 @@ copy it, click in the terminal, paste it (**Ctrl+V**; on a Mac **Cmd+V**), and p
 
 ## Step 5: Connect the controller
 
-Plug the USB-C cable into your computer and into the controller. Leave the grinder plugged in and
-switched on, as normal.
-
-- **Original SG98 remote (V1):** its only USB-C port, underneath, right below the knob.
-- **The One board (V2):** the USB-C port on the long side, under the display.
+1. Switch the controller **off** with the switch on its back. With it on, the computer doesn't
+   see the controller.
+2. Plug the USB-C cable into your computer and into the controller: its only USB-C port,
+   underneath, right below the knob. The cable now powers the controller.
+3. **Leave the rear switch off as long as the cable is in.** The controller works as normal and
+   talks to the drive. Keep the grinder itself plugged in and switched on.
 
 <img src="../../web-flasher/usb-port-v1.svg" alt="V1: the USB-C port underneath, below the knob" width="260">
+
+**Restarting the drive.** The tests ask for this a few times: switch the grinder **off**, wait
+**15 to 20 seconds**, switch it **on**. The drive needs that long to really switch off. The
+controller stays on (the USB cable powers it), and so does the serial monitor.
 
 ## Step 6: Put firmware on the controller ("upload")
 
@@ -100,8 +105,9 @@ pio device monitor -e sg-drive-v1
   start the monitor, a new file is created.
 - **To stop:** click in the terminal and press **Ctrl+C** (on a Mac too: **Control**, not Command).
   The trash can icon at the top right of the terminal closes it, which also stops it.
-- **Grinder switched off and on?** The monitor waits and continues by itself. If it says it has
-  closed, start it again (a new log file starts).
+- **Restarting the drive** doesn't stop the monitor: the controller stays on through the USB cable.
+  If the monitor says it has closed (for example after an upload), start it again; a new log file
+  starts.
 - **Only one program can use the USB connection at a time.** Before an upload, stop the monitor
   first (Ctrl+C). Close any other serial monitor too: another VS Code window, the Arduino IDE, the
   web flasher page.
@@ -112,7 +118,7 @@ pio device monitor -e sg-drive-v1
 | --- | --- |
 | `pio: command not found` / not recognized | You used a normal terminal. Open one with PlatformIO's **New Terminal** button (step 4). |
 | `port is busy`, `Access denied`, `Resource busy` | A serial monitor is still running somewhere. Stop it (Ctrl+C), close other programs that use the port, try again. |
-| `No device found`, or nothing happens | The cable may be charge-only: try another. Unplug and replug the controller. |
+| `No device found`, or nothing happens | Is the rear switch of the controller **off**? Switch it off, unplug the USB cable and plug it back in. Still nothing: the cable may be charge-only, try another. |
 | The upload stops at `Connecting...` | Unplug the USB cable, plug it back in, run the upload again. |
 
 ## Back to the normal grinder firmware

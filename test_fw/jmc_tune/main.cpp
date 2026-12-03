@@ -638,8 +638,8 @@ void writeSetup() {
     Serial.println("# right instead, the digit order is the other way round: tell us, and 'R' restores).");
     if(busBaud != FAST_BAUD) writeBaud(FAST_P00_24, FAST_BAUD);   // last: it may switch at once
     setSetupDone(true);
-    Serial.println("# NOW: switch the grinder off and on again (restarts the drive), then press START again.");
-    show("Restart the drive", "Grinder off and on,\nthen press START");
+    Serial.println("# NOW: restart the drive: grinder off, wait 15-20 s, on. Then press START again.");
+    show("Restart the drive", "Grinder off, wait 20 s,\non, then press START");
 }
 
 // Does the motor follow P04-02 at all? (not = the drive isn't in speed mode yet)
@@ -652,9 +652,9 @@ bool modeTakes() {
     if(stopRequested || e.unstable) return false;
     if(rpm.n > 0 && rpm.mean > TEST_RPM * 0.5f) return true;
     Serial.printf("!! the motor doesn't follow the speed command (%.0f rpm): the drive isn't in speed mode yet.\n", rpm.mean);
-    Serial.println("!! Switch the grinder off and on again (drive restart) and press START.");
+    Serial.println("!! Restart the drive (grinder off, wait 15-20 s, on) and press START.");
     setSetupDone(false);   // the next START writes the setup again (the grinder firmware may have changed it)
-    show("Drive not in speed mode", "Grinder off and on,\nthen press START");
+    show("Drive not in speed mode", "Grinder off, wait 20 s,\non, then press START");
     return false;
 }
 
@@ -775,9 +775,9 @@ void tune() {
         if(stopRequested) return;
         if(e.ok && fabsf(e.score - bestScore) < 2 * noise) {
             Serial.println("!! halving the speed loop gain changed nothing measurable: the drive still runs auto");
-            Serial.println("!! rigidity. Switch the grinder off and on, press START (the setup is written again).");
+            Serial.println("!! rigidity. Restart the drive (off, 15-20 s, on), press START (the setup is written again).");
             setSetupDone(false);
-            show("Gains have no effect", "Grinder off and on,\nthen press START");
+            show("Gains have no effect", "Grinder off, wait 20 s,\non, then press START");
             return;
         }
     }
@@ -920,11 +920,11 @@ void restoreBaseline() {
     saveOff();
     if(busBaud != 9600 || BASE_P00_24 != 0x0303) writeBaud(BASE_P00_24, 9600);   // last: it may switch at once
     setSetupDone(false);
-    Serial.printf("# done, Save %s. Switch the grinder off and on again (drive restart).\n", saved ? "ok" : "not acknowledged");
+    Serial.printf("# done, Save %s. Restart the drive: grinder off, wait 15-20 s, on.\n", saved ? "ok" : "not acknowledged");
     if(BASE_P04_14 < MIN_RAMP || BASE_P04_15 < MIN_RAMP)
         Serial.printf("# note: P04-14/15 set to %u, not the baseline's %u/%u (no ramp faster than %u ms/1000 rpm)\n",
                       MIN_RAMP, BASE_P04_14, BASE_P04_15, MIN_RAMP);
-    show("Baseline restored", "Grinder off and on");
+    show("Baseline restored", "Grinder off, wait 20 s, on");
 }
 
 // 'b': the best values found onto the drive, RAM only: try them with 'j', gone at a drive restart
@@ -957,8 +957,8 @@ void normalBaud() {
     Serial.println("\n# ==== BAUD back to the baseline (P00-24) ====");
     write06(R::CONTROL, CW_CONNECT);
     writeBaud(BASE_P00_24, 9600);
-    Serial.println("# Switch the grinder off and on, then upload the grinder firmware.");
-    show("Baud back to normal", "Grinder off and on,\nthen the grinder firmware");
+    Serial.println("# Restart the drive (grinder off, wait 15-20 s, on), then upload the grinder firmware.");
+    show("Baud back to normal", "Grinder off, wait 20 s, on,\nthen the grinder firmware");
 }
 
 void help() {

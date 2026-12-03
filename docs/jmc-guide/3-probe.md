@@ -6,7 +6,8 @@ The probe asks the drive about every setting, one at a time, and writes down wha
 send us the result. **The motor never turns**, and no setting is changed: anything it writes, it
 writes with the value it just read.
 
-You need part [1. Setting up](1-setup.md) done.
+You need part [1. Setting up](1-setup.md) done. Connect the controller as in part 1, step 5 (rear
+switch off): the computer stays connected for the whole run.
 
 ## Step 1: Upload the probe
 
@@ -84,5 +85,6 @@ Or the normal release: see the end of part 1. Your grinder settings are kept eit
 
 - **Type a letter, no Enter:** `h` shows all commands, `d` prints everything the probe saved
   earlier (also after a power cut), `c` prints the results table again.
-- **Grinder switched off halfway?** Nothing breaks. Switch it on and start the full probe again.
+- **Grinder switched off halfway?** Nothing breaks. Wait 15 to 20 seconds, switch it on, and start
+  the full probe again.
 - **`NO ANSWER from the drive`:** check that the grinder is on and the drive cable is plugged in.

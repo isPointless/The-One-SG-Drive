@@ -157,7 +157,7 @@ uint8_t rampFailures = 0;
 enum class Save : uint8_t { UNKNOWN, ON, OFF };
 Save save = Save::UNKNOWN;    // the 0x1010 "Save" word as read / last written
 bool storedNow = false;       // a store setting was written at this connect: "Save" stays on
-// Plain report on serial for the EEPROM test (TEST BRANCH): what boot found, what a run wrote
+// Plain report on serial for the EEPROM test (TEST BRANCH): what a connect found, what a run wrote
 Save saveAtBoot = Save::UNKNOWN;
 uint8_t storedCount = 0;      // settings stored at this connect
 int32_t bootSpeedLimit = -1, bootTorqueCmd = -1;   // P05-02 / P05-03 as the drive powered up (-1 = not read)
@@ -311,15 +311,15 @@ void connected() {
     limitRev = -torque();
     if(restartNeeded) error = 8;   // first use / changed: the drive must be restarted
     auto saveName = [](Save v) { return v == Save::ON ? "ON" : v == Save::OFF ? "OFF" : "UNREADABLE"; };
-    Serial.printf("JMC EEPROM test: boot found the Save word %s. Settings stored now: %u. Save word now: %s%s\n",
+    Serial.printf("JMC EEPROM test: connected, found the Save word %s. Settings stored now: %u. Save word now: %s%s\n",
                   saveName(saveAtBoot), storedCount, saveName(save),
-                  save == Save::OFF ? " (grinding writes go to RAM only)" : " (cleared at the next boot)");
+                  save == Save::OFF ? " (grinding writes go to RAM only)" : " (cleared at the next connect)");
     if(bootSpeedLimit >= 0 && bootTorqueCmd >= 0)   // while stopped these hold the grind values, in RAM
         Serial.printf("JMC EEPROM test: the drive powered up with speed limit %ld, torque command %ld: %s\n",
                       (long)bootSpeedLimit, (long)bootTorqueCmd,
                       bootSpeedLimit == 0 && bootTorqueCmd == 0 ? "0 / 0, grinding was not stored (good)"
                                                                 : "NOT 0: these were stored");
-    if(restartNeeded) Serial.println("JMC EEPROM test: switch the grinder off and on now (drive restart)");
+    if(restartNeeded) Serial.println("JMC EEPROM test: restart the drive now: grinder off, wait 15-20 s, on");
 }
 
 // A new run: the enable sequence again. Speed limit and torque command are what the drive has

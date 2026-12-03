@@ -10,6 +10,8 @@ build them into the grinder firmware.
 **The motor turns during tuning: empty hopper, no beans, hands away from the burrs.**
 
 You need part [1. Setting up](1-setup.md) done, with the `test/jmc-save-clear` branch selected.
+Connect the controller as in part 1, step 5 (rear switch off): it stays connected to the computer
+while you restart the drive.
 
 ## Step 1: Read 13 settings off the drive's display
 
@@ -83,11 +85,10 @@ save, and upload again.
 1. Press **START**. The motor doesn't turn yet. The tuner puts the drive in the mode it needs, and
    makes the cable connection faster (so it can measure more precisely). The screen says
    **Restart the drive**.
-2. Switch the grinder **off**, wait 5 seconds, switch it **on**. The monitor continues by itself
-   (if it closed, start it again with the second command of step 3).
+2. Restart the drive: grinder **off**, wait **15 to 20 seconds**, **on**. The controller and the
+   monitor stay on (if the monitor closed, start it again with the second command of step 3).
 3. **Check the drive's display:** P01-20 must now start with a **2** (`n.2...`). If the 2 is on the
-   right instead (`n...2`), stop here: type `R` in the terminal, switch the grinder off and on,
-   and tell us.
+   right instead (`n...2`), stop here: type `R` in the terminal, restart the drive, and tell us.
 
 ## Step 5: Tuning (about 5 minutes)
 
@@ -115,7 +116,7 @@ The result also stays on the controller: upload the tuner again any time and typ
 
 1. **Slow the cable connection down again:** start the monitor (second command of step 3), type
    **`N`**, then stop the monitor (**Ctrl+C**). The screen says **Baud back to normal**.
-2. Switch the grinder **off**, wait 5 seconds, switch it **on**.
+2. Restart the drive: grinder **off**, wait **15 to 20 seconds**, **on**.
 3. Upload the grinder firmware:
 
    ```
@@ -123,7 +124,7 @@ The result also stays on the controller: upload the tuner again any time and typ
    ```
 
 4. On its first start, the grinder firmware sets the drive back to how it runs the motor and asks
-   for one more drive restart (*"First use, reboot drive"*): switch the grinder off and on.
+   for one more drive restart (*"First use, reboot drive"*): grinder off, 15 to 20 seconds, on.
 
 **Forgot step 1?** The grinder screen says it can't reach the drive. Go to *Menu → Advanced →
 Drive recovery* and choose **Start**: it finds the drive and fixes the connection.
@@ -132,10 +133,10 @@ Drive recovery* and choose **Start**: it finds the drive and fixes the connectio
 
 | You see / want | What to do |
 | --- | --- |
-| **Drive not in speed mode** | The drive wasn't restarted after step 4. Grinder off and on, START. |
-| **Gains have no effect** | Same: grinder off and on, START. If it happens again, send us the log. |
+| **Drive not in speed mode** | The drive wasn't restarted after step 4. Restart it (off, 15 to 20 seconds, on), START. |
+| **Gains have no effect** | Same: restart the drive, START. If it happens again, send us the log. |
 | **Drive not answering** | The grinder was switched off, or the drive cable is loose. Switch it on and start step 5 again. |
 | `UNSTABLE` lines in the monitor | Normal: a setting went too far, the tuner went straight back. |
-| An alarm on the drive's display (`AL.` and a number) | Write it down, grinder off and on, send us the code and the log. |
-| **Undo everything** | Upload the tuner (step 3), type **`R`**, then switch the grinder off and on. Your values from step 1 are put back, the cable speed included. |
+| An alarm on the drive's display (`AL.` and a number) | Write it down, restart the drive, send us the code and the log. |
+| **Undo everything** | Upload the tuner (step 3), type **`R`**, then restart the drive. Your values from step 1 are put back, the cable speed included. |
 | Try the found settings by ear | Type **`b`** (puts them on, until the next restart), then **`j`** (12 seconds at 800 rpm with the spread shown). |

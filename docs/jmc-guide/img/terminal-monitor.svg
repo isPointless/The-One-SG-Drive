@@ -10,8 +10,8 @@
 <text x="32" y="90" fill="#888">--- Logging an output to logs/device-monitor-261203-101530.log</text>
 <text x="32" y="106" fill="#888">--- Quit: Ctrl+C | Menu: Ctrl+T | Help: Ctrl+T followed by Ctrl+H</text>
 <text x="32" y="130" fill="#ccc">JMC: Save word off</text>
-<text x="32" y="148" fill="#ccc">JMC EEPROM test: boot found the Save word OFF. Settings stored</text>
-<text x="32" y="164" fill="#ccc">  now: 0. Save word now: OFF (grinding writes go to RAM only)</text>
+<text x="32" y="148" fill="#ccc">JMC EEPROM test: connected, found the Save word OFF. Settings</text>
+<text x="32" y="164" fill="#ccc">  stored now: 0. Save word now: OFF (grinding writes: RAM only)</text>
 <text x="32" y="188" fill="#ccc">JMC EEPROM test: run stopped. 3 writes for start + stop.</text>
 <text x="32" y="212" fill="#ccc">▌</text>
 </g>
