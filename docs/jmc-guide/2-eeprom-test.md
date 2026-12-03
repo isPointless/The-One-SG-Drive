@@ -1,4 +1,4 @@
-# 2. Test: the grinder firmware that spares the drive's memory
+# 2. Test: the controller firmware that spares the drive's memory
 
 **Do this first.** About 20 minutes.
 
@@ -27,8 +27,8 @@ connects to the drive, check that your line matches the expected one.
 
 | | Do this | Expected on the monitor |
 | --- | --- | --- |
-| **Connect 1** | Nothing: the controller just restarted after the upload. The grinder screen says *"First use, reboot drive"*. | `connected, found the Save word ON. Settings stored now: 2` (or more) `... restart the drive now` |
-| **Connect 2** | Restart the drive: grinder **off**, wait **15 to 20 seconds**, **on**. The controller connects again by itself. | `connected, found the Save word ON. Settings stored now: 0. Save word now: OFF` |
+| **Connect 1** | Nothing: the controller just restarted after the upload. The controller screen says *"First use, reboot drive"*. | `connected, found the Save word ON. Settings stored now: 2` (or more) `... restart the drive now` |
+| **Connect 2** | Restart the drive: drive **off**, wait **15 to 20 seconds**, **on**. The controller connects again by itself. | `connected, found the Save word ON. Settings stored now: 0. Save word now: OFF` |
 | | Now look at the drive's own display: parameter **P01-20** must start with a **2** (`n.2000`, or `n.2` followed by other digits). | |
 
 How to look up a parameter on the drive's display: see the drive manual, chapter 5.4. Only look:
@@ -50,7 +50,7 @@ Each start and stop prints `run stopped. N writes for start + stop. Save word OF
 
 ## Step 4: Connect 3, the real result
 
-Restart the drive: grinder **off**, wait **15 to 20 seconds**, **on**. Expected:
+Restart the drive: drive **off**, wait **15 to 20 seconds**, **on**. Expected:
 
 ```
 JMC EEPROM test: connected, found the Save word OFF. Settings stored now: 0. Save word now: OFF ...
@@ -75,8 +75,8 @@ Stop the monitor (click in the terminal, **Ctrl+C**). Send us:
 | `the drive powered up with ... NOT 0: these were stored` | Temporary writes were stored after all. Send us the log. |
 | `Save word UNREADABLE` | The drive doesn't report it. Not a problem in itself: send us the log. |
 | P01-20 shows the 2 on the **right** (`n.0002`) | The digits are in the other order. Tell us before grinding more. |
-| An error or *"Fault"* on the grinder screen after a stop | Write it down, restart the drive (off, 15 to 20 seconds, on), send us the log. |
+| An error or *"Fault"* on the controller screen after a stop | Write it down, restart the drive (off, 15 to 20 seconds, on), send us the log. |
 | The motor stops abruptly or runs on for seconds | Tell us: the brake ramp needs another value. |
 
 Next: the [probe](3-probe.md) and the [tuner](4-tuner.md). They are separate test programs that
-replace the grinder firmware while they run; each part says how to put the grinder firmware back.
+replace the normal controller firmware while they run; each part says how to put it back.

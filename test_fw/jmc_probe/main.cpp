@@ -833,7 +833,7 @@ void writeScan() {
     }
     bool fault = false;
     if(servoEnabled(&fault)) {
-        out.println("# servo is ENABLED (motor powered): write test refused. Power-cycle the grinder and try again.");
+        out.println("# servo is ENABLED (motor powered): write test refused. Restart the drive (off, wait 15-20 s, on) and try again.");
         return;
     }
     out.printf("\n# ==== WRITE-BACK TEST: %d addresses, each written with the value it returned ====\n", hitCount);
@@ -894,7 +894,7 @@ void writeScan() {
             if(servoEnabled(&fault)) { out.println("!! servo became enabled: write test stopped"); break; }
             if(fault) {
                 out.println("!! drive reports a FAULT (status word bit 3): write test stopped.");
-                out.println("!! Note the alarm on the drive's display (AL.xxx), power-cycle the grinder.");
+                out.println("!! Note the alarm on the drive's display (AL.xxx), restart the drive (off, wait 15-20 s, on).");
                 break;
             }
         }
@@ -997,7 +997,7 @@ void run(char c) {
         out.println("\n# looking for the drive...");
         if(!driveAnswers()) {
             out.println("# NO ANSWER from the drive (status word 0x6041, control word 0x6040).");
-            out.println("# Check: grinder powered, RS485 cable plugged in, bus settings ('f', 'b').");
+            out.println("# Check: drive on, RS485 cable plugged in, bus settings ('f', 'b').");
             showState("No answer from the drive", "Check cable/power.\nSTART = try again");
             running = false;
             if(logFile) logFile.close();

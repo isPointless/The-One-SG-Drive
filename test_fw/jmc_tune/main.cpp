@@ -593,7 +593,7 @@ void writeBaud(uint16_t word, uint32_t newBaud) {
     } else {
         Serial.printf("!! after P00-24 = 0x%04X the drive answers at neither %lu nor %lu baud: restart the drive,\n",
                       word, (unsigned long)oldBaud, (unsigned long)newBaud);
-        Serial.println("!! the tuner looks for it at both. Still nothing: the grinder firmware's Drive recovery finds it.");
+        Serial.println("!! the tuner looks for it at both. Still nothing: the normal controller firmware's Drive recovery finds it.");
     }
 }
 
@@ -605,7 +605,7 @@ bool checkReady() {
         return false;
     }
     if(findDrive()) return true;
-    Serial.println("!! no answer from the drive at 9600 or 115200: grinder on? RS485 cable?");
+    Serial.println("!! no answer from the drive at 9600 or 115200: drive on? RS485 cable?");
     show("No answer from the drive", "Check cable/power.\nSTART = try again");
     return false;
 }
@@ -638,8 +638,8 @@ void writeSetup() {
     Serial.println("# right instead, the digit order is the other way round: tell us, and 'R' restores).");
     if(busBaud != FAST_BAUD) writeBaud(FAST_P00_24, FAST_BAUD);   // last: it may switch at once
     setSetupDone(true);
-    Serial.println("# NOW: restart the drive: grinder off, wait 15-20 s, on. Then press START again.");
-    show("Restart the drive", "Grinder off, wait 20 s,\non, then press START");
+    Serial.println("# NOW: restart the drive: drive off, wait 15-20 s, on. Then press START again.");
+    show("Restart the drive", "Drive off, wait 20 s,\non, then press START");
 }
 
 // Does the motor follow P04-02 at all? (not = the drive isn't in speed mode yet)
@@ -652,9 +652,9 @@ bool modeTakes() {
     if(stopRequested || e.unstable) return false;
     if(rpm.n > 0 && rpm.mean > TEST_RPM * 0.5f) return true;
     Serial.printf("!! the motor doesn't follow the speed command (%.0f rpm): the drive isn't in speed mode yet.\n", rpm.mean);
-    Serial.println("!! Restart the drive (grinder off, wait 15-20 s, on) and press START.");
+    Serial.println("!! Restart the drive (drive off, wait 15-20 s, on) and press START.");
     setSetupDone(false);   // the next START writes the setup again (the grinder firmware may have changed it)
-    show("Drive not in speed mode", "Grinder off, wait 20 s,\non, then press START");
+    show("Drive not in speed mode", "Drive off, wait 20 s,\non, then press START");
     return false;
 }
 
@@ -777,7 +777,7 @@ void tune() {
             Serial.println("!! halving the speed loop gain changed nothing measurable: the drive still runs auto");
             Serial.println("!! rigidity. Restart the drive (off, 15-20 s, on), press START (the setup is written again).");
             setSetupDone(false);
-            show("Gains have no effect", "Grinder off, wait 20 s,\non, then press START");
+            show("Gains have no effect", "Drive off, wait 20 s,\non, then press START");
             return;
         }
     }
@@ -900,7 +900,7 @@ void printResult() {
                       R::P01_22, result.qstopMs, result.qstopPer1000);
     else
         Serial.printf("    // P01-22 quick stop: not calibrated (see the log)\n");
-    Serial.printf("    // + P05-10 / P05-11 torque limit (the grinder's torque setting), P04-02 = speed, rpm\n");
+    Serial.printf("    // + P05-10 / P05-11 torque limit (the controller's torque setting), P04-02 = speed, rpm\n");
     Serial.println("# ===== END =====");
 }
 
@@ -920,11 +920,11 @@ void restoreBaseline() {
     saveOff();
     if(busBaud != 9600 || BASE_P00_24 != 0x0303) writeBaud(BASE_P00_24, 9600);   // last: it may switch at once
     setSetupDone(false);
-    Serial.printf("# done, Save %s. Restart the drive: grinder off, wait 15-20 s, on.\n", saved ? "ok" : "not acknowledged");
+    Serial.printf("# done, Save %s. Restart the drive: drive off, wait 15-20 s, on.\n", saved ? "ok" : "not acknowledged");
     if(BASE_P04_14 < MIN_RAMP || BASE_P04_15 < MIN_RAMP)
         Serial.printf("# note: P04-14/15 set to %u, not the baseline's %u/%u (no ramp faster than %u ms/1000 rpm)\n",
                       MIN_RAMP, BASE_P04_14, BASE_P04_15, MIN_RAMP);
-    show("Baseline restored", "Grinder off, wait 20 s, on");
+    show("Baseline restored", "Drive off, wait 20 s, on");
 }
 
 // 'b': the best values found onto the drive, RAM only: try them with 'j', gone at a drive restart
@@ -957,8 +957,8 @@ void normalBaud() {
     Serial.println("\n# ==== BAUD back to the baseline (P00-24) ====");
     write06(R::CONTROL, CW_CONNECT);
     writeBaud(BASE_P00_24, 9600);
-    Serial.println("# Restart the drive (grinder off, wait 15-20 s, on), then upload the grinder firmware.");
-    show("Baud back to normal", "Grinder off, wait 20 s, on,\nthen the grinder firmware");
+    Serial.println("# Restart the drive (drive off, wait 15-20 s, on), then upload the normal controller firmware.");
+    show("Baud back to normal", "Drive off, wait 20 s, on,\nthen normal firmware");
 }
 
 void help() {
@@ -969,7 +969,7 @@ void help() {
     Serial.println("#   p  print the saved result, ready for drive_jmc.cpp");
     Serial.println("#   j  jog: 12 s at the test speed with the drive's current values, spread every second");
     Serial.println("#   b  write the best values found onto the drive (RAM only)");
-    Serial.println("#   N  RS485 back to the baseline rate (9600) for the grinder firmware (then restart the drive)");
+    Serial.println("#   N  RS485 back to the baseline rate (9600) for the normal controller firmware (then restart the drive)");
     Serial.println("#   R  restore the baseline on the drive, rate included (then restart the drive)");
     Serial.println("#   E  erase the saved result and setup note");
     Serial.println("#   x  stop the motor at once (or press START)   h  this help");
@@ -1007,7 +1007,7 @@ void run(char c) {
     if(motorOn) motorStop();
     running = false;
     if(!ready) return;
-    if(driveLost) show("Drive not answering", "Switched off? Grinder on,\nthen press START");
+    if(driveLost) show("Drive not answering", "Switched off? Drive on,\nthen press START");
     else if(stopRequested) show("Stopped", "START = start again");
     else if(c == 's' && result.complete) show("Done - result saved", "'p' prints it");
     else if(c == 'j' || c == 'b') show("Ready", "START = tune");

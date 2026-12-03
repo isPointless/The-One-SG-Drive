@@ -1,7 +1,15 @@
 # 1. Setting up your computer
 
 For SG98 owners with the **JMC** drive and the original SG98 remote (V1). You do this once. After it, you can put test firmware on
-your grinder's controller and save what it reports.
+the controller and save what it reports.
+
+**Words used in this guide:**
+
+- **Controller:** the SG98 remote with the screen, the knob and the START button. The firmware goes
+  on this.
+- **Drive:** the big box with the power supply and the **mains power switch**. It powers and
+  controls the motor.
+- **Motor:** the grinder itself, with the burrs.
 
 **You need:** a computer (Windows, Mac or Linux), a USB-C cable that carries data (not a
 charge-only cable), an internet connection, and about 30 minutes the first time.
@@ -69,11 +77,11 @@ copy it, click in the terminal, paste it (**Ctrl+V**; on a Mac **Cmd+V**), and p
 2. Plug the USB-C cable into your computer and into the controller: its only USB-C port,
    underneath, right below the knob. The cable now powers the controller.
 3. **Leave the rear switch off as long as the cable is in.** The controller works as normal and
-   talks to the drive. Keep the grinder itself plugged in and switched on.
+   talks to the drive. Keep the drive plugged in and switched on.
 
 <img src="../../web-flasher/usb-port-v1.svg" alt="V1: the USB-C port underneath, below the knob" width="260">
 
-**Restarting the drive.** The tests ask for this a few times: switch the grinder **off**, wait
+**Restarting the drive.** The tests ask for this a few times: switch the drive **off** with its mains switch, wait
 **15 to 20 seconds**, switch it **on**. The drive needs that long to really switch off. The
 controller stays on (the USB cable powers it), and so does the serial monitor.
 
@@ -121,7 +129,7 @@ pio device monitor -e sg-drive-v1
 | `No device found`, or nothing happens | Is the rear switch of the controller **off**? Switch it off, unplug the USB cable and plug it back in. Still nothing: the cable may be charge-only, try another. |
 | The upload stops at `Connecting...` | Unplug the USB cable, plug it back in, run the upload again. |
 
-## Back to the normal grinder firmware
+## Back to the normal controller firmware
 
 When you're done testing, use the web installer as described in the
-[README](../../README.md#how-to-install). Your grinder settings are kept.
+[README](../../README.md#how-to-install). Your controller settings are kept.

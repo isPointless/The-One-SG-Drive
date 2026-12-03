@@ -5,7 +5,7 @@
 The tuner tries out settings on the running motor and keeps the ones that make the rpm and torque
 steadier. It also tests a smooth speed-up and a smooth stop. The motor never goes faster than
 **1500 rpm**, in either direction. The results stay on the controller; you send them to us, and we
-build them into the grinder firmware.
+build them into the normal controller firmware.
 
 **The motor turns during tuning: empty hopper, no beans, hands away from the burrs.**
 
@@ -26,8 +26,8 @@ Write down what the display shows for each one:
 
 | Parameter | What it is | Factory value | Your value |
 | --- | --- | --- | --- |
-| P01-01 | Control mode | 0 (the grinder sets 2) | |
-| P01-02 | Tuning mode | 0 (the grinder sets 1) | |
+| P01-01 | Control mode | 0 (the controller sets 2) | |
+| P01-02 | Tuning mode | 0 (the controller sets 1) | |
 | P01-03 | Rigidity | 13 | |
 | P01-04 | Inertia ratio | 300 | |
 | P02-10 | Speed loop gain | 400 | |
@@ -74,7 +74,7 @@ pio run -e tool-jmc-tune-v1 -t upload
 pio device monitor -e tool-jmc-tune-v1
 ```
 
-The grinder screen says **JMC tuner** and **Ready (setup first)**. Leave the monitor running: it
+The controller screen says **JMC tuner** and **Ready (setup first)**. Leave the monitor running: it
 saves everything in the `logs` folder.
 
 If the screen says **Baseline not filled in**, step 2 isn't saved, or `true` is missing. Fix it,
@@ -85,7 +85,7 @@ save, and upload again.
 1. Press **START**. The motor doesn't turn yet. The tuner puts the drive in the mode it needs, and
    makes the cable connection faster (so it can measure more precisely). The screen says
    **Restart the drive**.
-2. Restart the drive: grinder **off**, wait **15 to 20 seconds**, **on**. The controller and the
+2. Restart the drive: drive **off**, wait **15 to 20 seconds**, **on**. The controller and the
    monitor stay on (if the monitor closed, start it again with the second command of step 3).
 3. **Check the drive's display:** P01-20 must now start with a **2** (`n.2...`). If the 2 is on the
    right instead (`n...2`), stop here: type `R` in the terminal, restart the drive, and tell us.
@@ -112,21 +112,21 @@ It's done when the screen says **Done - result saved**. The monitor shows the re
 
 The result also stays on the controller: upload the tuner again any time and type `p`.
 
-## Step 7: Put the grinder firmware back
+## Step 7: Put the normal controller firmware back
 
 1. **Slow the cable connection down again:** start the monitor (second command of step 3), type
    **`N`**, then stop the monitor (**Ctrl+C**). The screen says **Baud back to normal**.
-2. Restart the drive: grinder **off**, wait **15 to 20 seconds**, **on**.
-3. Upload the grinder firmware:
+2. Restart the drive: drive **off**, wait **15 to 20 seconds**, **on**.
+3. Upload the normal controller firmware:
 
    ```
    pio run -e sg-drive-v1 -t upload
    ```
 
-4. On its first start, the grinder firmware sets the drive back to how it runs the motor and asks
-   for one more drive restart (*"First use, reboot drive"*): grinder off, 15 to 20 seconds, on.
+4. On its first start, the normal controller firmware sets the drive back to how it runs the motor and asks
+   for one more drive restart (*"First use, reboot drive"*): drive off, 15 to 20 seconds, on.
 
-**Forgot step 1?** The grinder screen says it can't reach the drive. Go to *Menu → Advanced →
+**Forgot step 1?** The controller screen says it can't reach the drive. Go to *Menu → Advanced →
 Drive recovery* and choose **Start**: it finds the drive and fixes the connection.
 
 ## Good to know
@@ -135,7 +135,7 @@ Drive recovery* and choose **Start**: it finds the drive and fixes the connectio
 | --- | --- |
 | **Drive not in speed mode** | The drive wasn't restarted after step 4. Restart it (off, 15 to 20 seconds, on), START. |
 | **Gains have no effect** | Same: restart the drive, START. If it happens again, send us the log. |
-| **Drive not answering** | The grinder was switched off, or the drive cable is loose. Switch it on and start step 5 again. |
+| **Drive not answering** | The drive was switched off, or the drive cable is loose. Switch it on and start step 5 again. |
 | `UNSTABLE` lines in the monitor | Normal: a setting went too far, the tuner went straight back. |
 | An alarm on the drive's display (`AL.` and a number) | Write it down, restart the drive, send us the code and the log. |
 | **Undo everything** | Upload the tuner (step 3), type **`R`**, then restart the drive. Your values from step 1 are put back, the cable speed included. |

@@ -319,7 +319,7 @@ void connected() {
                       (long)bootSpeedLimit, (long)bootTorqueCmd,
                       bootSpeedLimit == 0 && bootTorqueCmd == 0 ? "0 / 0, grinding was not stored (good)"
                                                                 : "NOT 0: these were stored");
-    if(restartNeeded) Serial.println("JMC EEPROM test: restart the drive now: grinder off, wait 15-20 s, on");
+    if(restartNeeded) Serial.println("JMC EEPROM test: restart the drive now: drive off, wait 15-20 s, on");
 }
 
 // A new run: the enable sequence again. Speed limit and torque command are what the drive has
