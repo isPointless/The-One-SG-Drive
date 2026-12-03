@@ -94,6 +94,8 @@ constexpr uint8_t LINK_LOST = 0xFF;   // Step::fail(LINK_LOST): no error of its 
 // NVS flag: JMC P06-00 checked (once per drive). Cleared when the drive type changes: another drive,
 // or a check that ran against the wrong drive (an RT answers the JMC reads and writes).
 constexpr const char* JMC_P0600_FLAG = "jmcP0600";
+// NVS flag: JMC quick-stop settings (P01-20 / P01-22) written to a drive that doesn't answer reads of them
+constexpr const char* JMC_QSTOP_FLAG = "jmcQstop";
 struct Step {
     enum Kind : uint8_t { NEXT, GOTO, DONE, FAIL };
     Kind kind;

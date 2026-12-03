@@ -23,7 +23,9 @@ namespace R {
 constexpr uint16_t CONTROL_MODE     = 0x2101;  // P01-01  2 = torque                              [restart]
 constexpr uint16_t TUNING_MODE      = 0x2102;  // P01-02  1 = semi-auto rigidity                 [restart]
 constexpr uint16_t RIGIDITY         = 0x2103;  // P01-03  rigidity level = "Motor ramp" 0..12     [restart]
+constexpr uint16_t STOP_METHODS     = 0x2120;  // P01-20  stop methods, 4 digits n.3210; .3 = forced (quick) stop  [restart]
 constexpr uint16_t QUICKSTOP_TORQUE = 0x2121;  // P01-21  quick stop torque, %
+constexpr uint16_t QUICKSTOP_TIME   = 0x2122;  // P01-22  quick stop decel time, ms (reference speed unknown)
 constexpr uint16_t VFF_GAIN         = 0x2203;  // P02-03  velocity feed forward gain
 constexpr uint16_t VFF_FILTER       = 0x2204;  // P02-04  velocity feed forward filter
 constexpr uint16_t TORQUE_SOURCE    = 0x2500;  // P05-00  1 = digital: TORQUE_CMD
@@ -50,6 +52,15 @@ constexpr int16_t CW_SWITCH_ON = 0x07;     // before enable
 constexpr int16_t CW_ENABLE = 0x0F;        // running
 
 constexpr int16_t MAX_RPM = 2000;          // the backend's maxRpm
+// Quick stop (control word 3) on a ramp: P01-20 digit 3 = 2 "decelerate by P01-22". P01-22 is "ms"
+// with no reference speed in the manual (absolute, per 1000 rpm, or from rated speed): 300 is at
+// most 100 ms per 1000 rpm under each reading (rated speed up to 3000 rpm). tool-jmc-tune-v1 measures
+// the real decel and prints the P01-22 for 100 ms per 1000 rpm: put that here.
+constexpr int16_t QUICKSTOP_MS = 300;
+constexpr uint16_t STOP_DIGIT3_RAMP = 0x2000;   // n.2xxx: digit .3 = highest nibble (panel shows n.3210)
+// NVS: the quick-stop settings were written to a drive that doesn't answer reads of them (so they
+// aren't rewritten - and stored - at every connect). Cleared when the drive type changes.
+constexpr const char* FLAG_QSTOP = JMC_QSTOP_FLAG;
 constexpr uint8_t RPM_MAX_MISSES = 3;      // unanswered / refused rpm reads before trying the other register
 constexpr uint8_t RAMP_MAX_FAILURES = 3;   // rigidity write refused this often: stop trying until reconnect
 constexpr const char* FLAG_P0600 = JMC_P0600_FLAG;   // NVS: P06-00 checked once (read, or not readable)
@@ -81,9 +92,12 @@ constexpr DriveDefault DEFAULTS[] = {
 //    after storing, the setup reads back right and everything from then on is RAM only
 //  - "Motor ramp" changed in the menu (P01-03, [restart]): "Save" on before it is written
 // The "Save" word is no longer a first-use marker: the read-back decides what is written.
-struct Setting { uint16_t reg; bool restart; bool store; };
+// once = true: not known to be readable. A silent read-back is taken as "written before" once the
+// NVS flag says so (otherwise it would be stored again at every connect, and Save never cleared).
+struct Setting { uint16_t reg; bool restart; bool store; bool once; };
 constexpr Setting SETUP_REGS[] = {
     {R::CONTROL_MODE, true, true}, {R::TUNING_MODE, true, true}, {R::RIGIDITY, true, true},
+    {R::STOP_METHODS, true, true, true}, {R::QUICKSTOP_TIME, false, true, true},
     {R::QUICKSTOP_TORQUE, false, false}, {R::VFF_GAIN, false, false}, {R::VFF_FILTER, false, false},
     {R::TORQUE_SOURCE, false, true}, {R::SPEED_LIMIT_SRC, false, true},
     {R::SPEED_LIMIT, false, true}, {R::TORQUE_CMD, false, true},
@@ -91,6 +105,7 @@ constexpr Setting SETUP_REGS[] = {
 };
 constexpr uint8_t SETUP_REG_COUNT = sizeof(SETUP_REGS) / sizeof(SETUP_REGS[0]);
 
+int32_t stopMethodsRead = -1;   // P01-20 as read at this connect (its other digits are kept), -1 = not read
 int16_t ramp() { return Menu4[SETMOTORRAMP].value; }
 int16_t torque() { return drive_torque_limit(1); }
 
@@ -99,6 +114,8 @@ int16_t setupValue(uint16_t reg) {
         case R::CONTROL_MODE: return 2;         // torque
         case R::TUNING_MODE: return 1;          // semi-auto
         case R::RIGIDITY: return ramp();
+        case R::STOP_METHODS: return (int16_t)((stopMethodsRead >= 0 ? (stopMethodsRead & 0x0FFF) : 0) | STOP_DIGIT3_RAMP);
+        case R::QUICKSTOP_TIME: return QUICKSTOP_MS;
         case R::QUICKSTOP_TORQUE: return 30;
         case R::VFF_GAIN: return 0;
         case R::VFF_FILTER: return 2000;
@@ -149,6 +166,7 @@ uint8_t pollStep = 0;
 void reset() {
     cw = rigidity = speedLimit = torqueCmd = limitFwd = limitRev = -1;
     rampFailures = 0;
+    stopMethodsRead = -1;
     save = Save::UNKNOWN;
     storedNow = false;
     restartNeeded = false;
@@ -203,8 +221,11 @@ Request setupRequest(uint8_t step) {
 Step setupReply(uint8_t step, const Request& q, Reply r) {
     if(step >= S_SETUP && step < S_SAVE_CLEAR) {
         const Setting& s = SETUP_REGS[(step - S_SETUP) / 2];
-        if((step - S_SETUP) % 2 == 0)   // read back: equal = nothing to write. Signed values compare as the 16-bit word.
+        if((step - S_SETUP) % 2 == 0) {   // read back: equal = nothing to write. Signed values compare as the 16-bit word.
+            if(s.reg == R::STOP_METHODS) stopMethodsRead = r == Reply::OK ? lastRead[0] : -1;
+            if(s.once && r == Reply::NONE && pdata_get_flag(FLAG_QSTOP)) return Step::go(step + 2);   // written before
             return r == Reply::OK && lastRead[0] == (uint16_t)setupValue(s.reg) ? Step::go(step + 2) : Step::next();
+        }
         if(r != Reply::OK) return Step::fail(7);   // "could not write all drive parameters"
         if(q.reg == R::STORE) {
             save = Save::ON;
@@ -214,6 +235,7 @@ Step setupReply(uint8_t step, const Request& q, Reply r) {
         Serial.printf("JMC setup: 0x%04X = %d written%s\n", q.reg, q.v1, s.store ? " (stored)" : " (RAM)");
         if(s.store) storedNow = true;
         if(s.restart) restartNeeded = true;
+        if(s.once) pdata_set_flag(FLAG_QSTOP, 1);
         return Step::next();
     }
     switch(step) {
@@ -286,8 +308,8 @@ void runStart() {
 
 // Start / stop by the control word (TEST BRANCH test/jmc-save-clear):
 //  - stop = control word 3 only. In CiA402 that is "quick stop" (bit 2 low), not just servo off: the
-//    drive brakes the way its forced-stop setting says (P01-20 digit 3). Torque command 0 on its own
-//    never braked (the motor coasted), so the old stop braked from this same write, two writes later.
+//    drive brakes the way its forced-stop setting says: P01-20 digit 3 = 2, the P01-22 ramp (setup).
+//    Torque command 0 on its own never braked (the motor coasted).
 //  - while stopped the next normal start is loaded: speed limit = the grind rpm (setRPM), torque
 //    command = the torque setting in the normal direction. A start at that rpm is then 7 + 0x0F only.
 //  - only while the "Save" word is known off (RAM only): with Save on (or unknown) anything written

@@ -314,7 +314,11 @@ The GPL allows selling boards with this firmware. Whoever sells them (including 
   (grind rpm) and torque command (torque setting, normal direction) stay loaded while stopped, so a
   start is control word 7 + 0x0F and a stop is control word 3 alone (7 writes per grind -> 3).
   Control word 3 is a CiA402 quick stop: the drive brakes per its forced-stop setting, P01-20 digit 3
-  (manual default 0 = as P01-20.0, dynamic brake; 1 = torque P01-21; 2 = ramp P01-22). Check on a
+  (manual default 0 = as P01-20.0, dynamic brake; 1 = torque P01-21; 2 = ramp P01-22). The setup
+  stores digit 3 = 2 (other digits kept when P01-20 reads back; nibble order assumed n.3210, check
+  the panel shows n.2xxx) and P01-22 = `QUICKSTOP_MS` (300: <= 100 ms per 1000 rpm whatever P01-22's
+  reference speed is; tool-jmc-tune-v1 measures the value for exactly 100 ms per 1000 rpm). Both
+  may be unreadable: then they are written once (NVS flag `jmcQstop`). Check on a
   drive: stop time, the status word after a stop (no fault shown), and the GbW stop lag. With Save
   on or unknown the old behaviour stays: speed limit and torque command zeroed at every stop.
 - **Engine rewrite check on hardware.** The drive code was restructured (one engine, a register map

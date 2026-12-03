@@ -293,6 +293,7 @@ void do_io() {
                         pdata_set_calibration_valid(false);   // new drive: calibrate again (asked at first connect)
                         gbw_apply_drive_defaults();           // other grinder: GbW starts over from its best guess
                         pdata_set_flag(JMC_P0600_FLAG, 0);    // JMC P06-00 check: once more, on the new drive
+                        pdata_set_flag(JMC_QSTOP_FLAG, 0);    // JMC quick-stop settings: written again
                         motorOff();
                         ESP.restart();    // clean start with the new drive
                     }
