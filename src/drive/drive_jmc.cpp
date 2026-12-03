@@ -55,27 +55,38 @@ constexpr const char* FLAG_P0600 = JMC_P0600_FLAG;   // NVS: P06-00 checked once
 
 // ---------------------------------------------------------------- drive reset ----
 // Advanced > Drive reset: settings the setup changes whose grinder-factory value is known, back to
-// that value. Only these two are known (the original firmware's "Reset default" relied on them):
-// the SG98 drive comes in speed mode, without the "Save" word. P01-01 first, while "Save" is still
-// set (so it is stored, as the setup's writes are); then "Save" is cleared, so the next connect is
-// a first use again. The other setup registers (P01-02/03/21, P02-03/04, P05-00..03/10/11) keep the
-// values this firmware wrote: their grinder-factory values are unknown, and a manual default may
-// not be what the grinder shipped with.
+// that value. Only P01-01 is known (the original firmware's "Reset default" relied on it): the SG98
+// drive comes in speed mode. It must be stored, so the "Save" word goes on first (normally it is
+// off, see "Saving" below) and stays on: storing may only happen at power-off. The next connect
+// with this controller finds P01-01 different and sets the drive up again. The other setup
+// registers (P01-02/03/21, P02-03/04, P05-00..03/10/11) keep the values this firmware wrote: their
+// grinder-factory values are unknown, and a manual default may not be what the grinder shipped with.
 constexpr DriveDefault DEFAULTS[] = {
-    {R::CONTROL_MODE, 1, {1},    true, "P01-01 control mode"},
-    {R::STORE,        2, {0, 0}, true, "0x1010 Save word"},
+    {R::STORE,        2, {SAVE_HI, SAVE_LO}, true, "0x1010 Save on (to store)"},
+    {R::CONTROL_MODE, 1, {1},                true, "P01-01 control mode"},
 };
 
 // ---------------------------------------------------------------- setup ----
-// Saving. Since the original firmware, the first connect writes "Save" to 0x1010 and then the
-// setup; the drive keeps it from then on (P01-01 torque mode only takes effect after a drive
-// restart, so it has to be stored). Writes made while that word is set evidently end up in the
-// drive's EEPROM, so the setup is read back first and only a value that differs is written.
-struct Setting { uint16_t reg; bool restart; };
+// Saving (TEST BRANCH test/jmc-save-clear). While the 0x1010 "Save" word is set, the drive stores
+// every parameter write in its EEPROM: the original firmware left it set for good, so every grind
+// (speed limit, torque command, twice each) wore the EEPROM. Now:
+//  - the setup is read back and only a value that differs is written (as before)
+//  - a setting that must survive a drive restart (store = true: the [restart] ones, the command
+//    sources, and the "safe" zeros for speed limit and torque command the drive powers up with) is
+//    written with "Save" on: it goes on before the first such write and stays on for the rest of
+//    this session (storing may only happen at power-off, so it is not cleared right away)
+//  - the other settings are written in RAM at every connect where they differ; nothing stores them
+//  - a connect that has nothing to store clears the "Save" word (0x1010 = 0, 0): on the second boot
+//    after storing, the setup reads back right and everything from then on is RAM only
+//  - "Motor ramp" changed in the menu (P01-03, [restart]): "Save" on before it is written
+// The "Save" word is no longer a first-use marker: the read-back decides what is written.
+struct Setting { uint16_t reg; bool restart; bool store; };
 constexpr Setting SETUP_REGS[] = {
-    {R::CONTROL_MODE, true}, {R::TUNING_MODE, true}, {R::RIGIDITY, true}, {R::QUICKSTOP_TORQUE, false},
-    {R::VFF_GAIN, false}, {R::VFF_FILTER, false}, {R::TORQUE_SOURCE, false}, {R::SPEED_LIMIT_SRC, false},
-    {R::SPEED_LIMIT, false}, {R::TORQUE_CMD, false}, {R::TORQUE_LIMIT_FWD, false}, {R::TORQUE_LIMIT_REV, false},
+    {R::CONTROL_MODE, true, true}, {R::TUNING_MODE, true, true}, {R::RIGIDITY, true, true},
+    {R::QUICKSTOP_TORQUE, false, false}, {R::VFF_GAIN, false, false}, {R::VFF_FILTER, false, false},
+    {R::TORQUE_SOURCE, false, true}, {R::SPEED_LIMIT_SRC, false, true},
+    {R::SPEED_LIMIT, false, true}, {R::TORQUE_CMD, false, true},
+    {R::TORQUE_LIMIT_FWD, false, false}, {R::TORQUE_LIMIT_REV, false, false},
 };
 constexpr uint8_t SETUP_REG_COUNT = sizeof(SETUP_REGS) / sizeof(SETUP_REGS[0]);
 
@@ -105,10 +116,11 @@ enum SetupStep : uint8_t {
     S_ID_LIMIT_REV,                                  // with 0, a JMC's torque limits never are (see below)
     S_ARMED_CHECK,                                   // P06-00, once ever (FLAG_P0600)
     S_CONTROL_WORD,                                  // CW_CONNECT
-    S_SAVE_READ,                                     // "Save" set before?
-    S_SAVE_WRITE,                                    // ... if not: set it (first use)
+    S_SAVE_READ,                                     // "Save" word on or off now?
     S_SETUP,                                         // S_SETUP + 2i: read setting i, + 1: write it if it differs
-    S_RPM_REG = S_SETUP + 2 * SETUP_REG_COUNT,       // which rpm register answers -> connected
+                                                     // (a store setting: "Save" on first, then the step again)
+    S_SAVE_CLEAR = S_SETUP + 2 * SETUP_REG_COUNT,    // nothing stored at this connect: "Save" off
+    S_RPM_REG,                                       // which rpm register answers -> connected
     S_ARMED_TORQUE,                                  // armed at power-up: torque 0, speed 0, control word, error 10
     S_ARMED_SPEED,
     S_ARMED_CW,
@@ -124,6 +136,9 @@ int16_t torqueCmd = -1;    // TORQUE_CMD
 int16_t limitFwd = -1;     // TORQUE_LIMIT_FWD
 int16_t limitRev = -1;     // TORQUE_LIMIT_REV
 uint8_t rampFailures = 0;
+enum class Save : uint8_t { UNKNOWN, ON, OFF };
+Save save = Save::UNKNOWN;    // the 0x1010 "Save" word as read / last written
+bool storedNow = false;       // a store setting was written at this connect: "Save" stays on
 bool restartNeeded = false;   // a [restart] setting was written at this connect
 bool fwdLimitZero = false;    // S_ID_LIMIT_FWD read 0
 uint16_t rpmReg = R::SPEED_ACTUAL;
@@ -133,6 +148,8 @@ uint8_t pollStep = 0;
 void reset() {
     cw = rigidity = speedLimit = torqueCmd = limitFwd = limitRev = -1;
     rampFailures = 0;
+    save = Save::UNKNOWN;
+    storedNow = false;
     restartNeeded = false;
     fwdLimitZero = false;
     rpmReg = R::SPEED_ACTUAL;
@@ -152,17 +169,20 @@ void rpmMiss() {
 }
 
 // ---------------------------------------------------------------- lifecycle ----
-// FIND: status word and "Save" word in turn (some JMC objects stay silent; DanielC's probe reads both too)
-Request probe(uint8_t attempt) {
-    return attempt % 2 == 0 ? rd(R::STATUS_WORD) : rd(R::STORE, 2);
+// FIND: the status word (always answers on a working JMC: the run reads it all the time). No longer
+// the "Save" word: that is off on a drive set up by this firmware.
+Request probe(uint8_t) {
+    return rd(R::STATUS_WORD);
 }
 
 Ident identify(const Request&) { return Ident::FOUND; }
 
 Request setupRequest(uint8_t step) {
-    if(step >= S_SETUP && step < S_RPM_REG) {
+    if(step >= S_SETUP && step < S_SAVE_CLEAR) {
         const Setting& s = SETUP_REGS[(step - S_SETUP) / 2];
-        return (step - S_SETUP) % 2 == 0 ? rd(s.reg) : wr(s.reg, setupValue(s.reg));
+        if((step - S_SETUP) % 2 == 0) return rd(s.reg);
+        if(s.store && save != Save::ON) return wr2(R::STORE, SAVE_HI, SAVE_LO);   // then this step again
+        return wr(s.reg, setupValue(s.reg));
     }
     switch(step) {
         case S_ID_LIMIT_FWD: return rd(R::TORQUE_LIMIT_FWD);
@@ -170,7 +190,7 @@ Request setupRequest(uint8_t step) {
         case S_ARMED_CHECK: return pdata_get_flag(FLAG_P0600) ? NO_REQUEST : rd(R::POWERUP_DI);
         case S_CONTROL_WORD: return wr(R::CONTROL_WORD, CW_CONNECT);
         case S_SAVE_READ: return rd(R::STORE, 2);
-        case S_SAVE_WRITE: return wr2(R::STORE, SAVE_HI, SAVE_LO);
+        case S_SAVE_CLEAR: return storedNow || save == Save::OFF ? NO_REQUEST : wr2(R::STORE, 0, 0);
         case S_RPM_REG: return rd(R::SPEED_ACTUAL, 2);
         case S_ARMED_TORQUE: return wr(R::TORQUE_CMD, 0);
         case S_ARMED_SPEED: return wr(R::SPEED_LIMIT, 0);
@@ -180,12 +200,18 @@ Request setupRequest(uint8_t step) {
 }
 
 Step setupReply(uint8_t step, const Request& q, Reply r) {
-    if(step >= S_SETUP && step < S_RPM_REG) {
+    if(step >= S_SETUP && step < S_SAVE_CLEAR) {
         const Setting& s = SETUP_REGS[(step - S_SETUP) / 2];
         if((step - S_SETUP) % 2 == 0)   // read back: equal = nothing to write. Signed values compare as the 16-bit word.
             return r == Reply::OK && lastRead[0] == (uint16_t)setupValue(s.reg) ? Step::go(step + 2) : Step::next();
         if(r != Reply::OK) return Step::fail(7);   // "could not write all drive parameters"
-        DBG("JMC setup: 0x%04X = %d written\n", q.reg, q.v1);
+        if(q.reg == R::STORE) {
+            save = Save::ON;
+            Serial.println("JMC: Save word on (storing settings at this connect; cleared at a later connect)");
+            return Step::go(step);   // now the setting itself
+        }
+        Serial.printf("JMC setup: 0x%04X = %d written%s\n", q.reg, q.v1, s.store ? " (stored)" : " (RAM)");
+        if(s.store) storedNow = true;
         if(s.restart) restartNeeded = true;
         return Step::next();
     }
@@ -216,10 +242,16 @@ Step setupReply(uint8_t step, const Request& q, Reply r) {
             if(r != Reply::OK) return Step::fail(0);
             cw = CW_CONNECT;
             return Step::next();
-        case S_SAVE_READ:   // a failed read counts as "not set"
-            return r == Reply::OK && lastRead[0] == SAVE_HI && lastRead[1] == SAVE_LO ? Step::go(S_SETUP) : Step::next();
-        case S_SAVE_WRITE:
-            return r == Reply::OK ? Step::next() : Step::fail(0);
+        case S_SAVE_READ:   // not readable: unknown (switched on before storing, cleared otherwise)
+            if(r == Reply::OK && lastRead[0] == SAVE_HI && lastRead[1] == SAVE_LO) save = Save::ON;
+            else if(r == Reply::OK && lastRead[0] == 0 && lastRead[1] == 0) save = Save::OFF;
+            else save = Save::UNKNOWN;
+            Serial.printf("JMC: Save word %s\n", save == Save::ON ? "on" : save == Save::OFF ? "off" : "unknown");
+            return Step::next();
+        case S_SAVE_CLEAR:   // not acknowledged: tried again at the next connect, nothing else depends on it
+            if(r == Reply::OK) save = Save::OFF;
+            Serial.printf("JMC: Save word cleared: %s\n", r == Reply::OK ? "ok (writes are RAM only now)" : "no answer");
+            return Step::next();
         case S_RPM_REG:
             // Success is a valid answer, not "!= 0xFFFF": that is also the high word of a small
             // negative 0x606C value (standstill jitter), which used to pick the silent 2114.
@@ -259,8 +291,8 @@ Request nextWrite(int16_t rpm) {
         if(speedLimit != 0) return wr(R::SPEED_LIMIT, 0);
         if(cw != CW_SERVO_OFF) return wr(R::CONTROL_WORD, CW_SERVO_OFF);
         // Settings changed in the menu (only while stopped)
-        if(rigidity != ramp() && rampFailures < RAMP_MAX_FAILURES && (state == IDLE || state == IDLE_GBW))
-            return wr(R::RIGIDITY, ramp());
+        if(rigidity != ramp() && rampFailures < RAMP_MAX_FAILURES && (state == IDLE || state == IDLE_GBW))   // [restart]: stored
+            return save == Save::ON ? wr(R::RIGIDITY, ramp()) : wr2(R::STORE, SAVE_HI, SAVE_LO);
         if(limitFwd != t) return wr(R::TORQUE_LIMIT_FWD, t);
         if(limitRev != -t) return wr(R::TORQUE_LIMIT_REV, -t);
         return NO_REQUEST;
@@ -278,8 +310,13 @@ Request nextWrite(int16_t rpm) {
 
 void written(const Request& q, Reply r) {
     if(r != Reply::OK) {
-        if(q.reg == R::RIGIDITY && ++rampFailures >= RAMP_MAX_FAILURES)
-            Serial.println("JMC drive refuses P01-03 (motor ramp): left as it is");
+        if((q.reg == R::RIGIDITY || q.reg == R::STORE) && ++rampFailures >= RAMP_MAX_FAILURES)
+            Serial.println("JMC drive refuses P01-03 (motor ramp) or the Save word: left as it is");
+        return;
+    }
+    if(q.reg == R::STORE) {   // "Save" on for a [restart] setting, stays on until a later connect clears it
+        save = Save::ON;
+        Serial.println("JMC: Save word on (motor ramp changed)");
         return;
     }
     pollStep = 0;   // as the original: after a write, telemetry starts over with the status word

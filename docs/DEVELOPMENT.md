@@ -175,8 +175,8 @@ only written when different, then read back. Then the RS485 bus is shut and the
 screen stays until the power goes: no further write and no restart (a restart would connect and
 set the drive up again). Code: `drive_reset_run()` in `drive_recovery.cpp`.
 
-- JMC: P01-01 = 1 (speed mode), then the 0x1010 Save word cleared (next connect = first use), as
-  the original firmware's "Reset default". The other setup registers (P01-02/03/21, P02-03/04,
+- JMC: the 0x1010 Save word on, then P01-01 = 1 (speed mode), stored; Save stays on (cleared by a
+  later connect). The next connect finds P01-01 different and sets the drive up again. The other setup registers (P01-02/03/21, P02-03/04,
   P05-00..03/10/11) keep this firmware's values: their grinder-factory values are unknown. Add them
   here once a log of an untouched SG98 drive shows them (tool-jmc-probe-v1).
 - TSE: PA53, PA4, PA22, PA23, P3-15..19, P3-30/31 as measured on a KFM drive in the grinder.
@@ -302,10 +302,14 @@ The GPL allows selling boards with this firmware. Whoever sells them (including 
   signed with the direction), but whether it is % of rated torque is unverified, and whole units
   are coarse. Calibration measures idle per drive, so purge detection only depends on that through
   its absolute floors (GRIND_MIN / EMPTY_MIN % rated) and the 90 % stall check.
-- **JMC 0x1010 "Save".** The original firmware writes it on first use and the drive keeps the setup
-  from then on, so writes made while it is set end up in EEPROM. Whether that is a persistent
-  "save mode" or a one-off store command is unknown (no JMC here). The connect now reads every
-  setting back and only writes what differs, so a normal connect writes nothing.
+- **JMC 0x1010 "Save"** (branch `test/jmc-save-clear`, untested on a drive). The original firmware
+  set it on first use and left it on, and writes made while it is set evidently end up in EEPROM:
+  every grind stored its speed limit and torque command. Now Save is only switched on to store the
+  settings that must survive a drive restart (the [restart] ones, the command sources, speed limit
+  and torque command 0); the next connect with nothing to store clears it (0x1010 = 0, 0), and from
+  then on all writes are RAM only. Check on a drive: serial shows `JMC: Save word on/off/cleared`
+  and `(stored)` / `(RAM)` per setup write; after the second boot a third boot must write nothing
+  stored and find the Save word off.
 - **Engine rewrite check on hardware.** The drive code was restructured (one engine, a register map
   per drive) and compared against the old code in a host simulation: same registers, same order,
   except for telemetry timing. Worth one session per drive type on the bench.
