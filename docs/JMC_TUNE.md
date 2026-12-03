@@ -18,6 +18,12 @@ Firmware: `test_fw/jmc_tune/main.cpp`, env `tool-jmc-tune-v1`.
 
 ## For developers
 
+- RS485 at 115200 while tuning: P00-24 = 0x0707 (DanielC's table: 0x0303 9600 ... 0x0707 115200,
+  8N1; field-confirmed: drives his firmware set answer at 115200 8N1 showing n.0707), written last in
+  the setup and stored, so it takes effect at the setup's drive restart (or at once: both handled).
+  The tuner finds the drive at its last rate, 115200 or 9600, and prints the speed reads per second.
+  `N` (or `R`) writes the baseline P00-24 back; forgotten, the grinder firmware's Drive recovery
+  finds the drive at 115200 and sets 9600.
 - Speed never above `RPM_LIMIT` (1500 rpm) either way: P04-06 = 1500 / P04-07 = -1500 written (RAM)
   at every motor start, commands clamped, and a run stops at |rpm| > 1550. The test speeds (800,
   step to 1000) are checked against it at build time.
@@ -46,8 +52,8 @@ Firmware: `test_fw/jmc_tune/main.cpp`, env `tool-jmc-tune-v1`.
   manual; 300 is <= 100 ms per 1000 rpm in every reading. The quick-stop test measures the decel
   (from the control word to 10 % speed, interpolated) and steers P01-22 towards 115 ms per 1000 rpm,
   accepting 100..130, never faster. Sampling (~30 Hz) makes one measurement +-25 % at most.
-- Sampling at 9600 baud: about 30 reads/s (speed twice, torque once). Anything faster than ~15 Hz
-  in the rpm is not seen.
+- Sampling at 9600 baud: about 30 reads/s (speed twice, torque once), so anything faster than
+  ~15 Hz in the rpm is not seen. At 115200 the drive's own reply delay sets the limit (logged).
 - Silent writes are expected on the JMC and only counted. Effects are judged by measuring, never by
   reading a parameter back.
 - Results: NVS namespace `jmctune`. The grinder's own settings are not touched.

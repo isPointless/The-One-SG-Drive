@@ -68,6 +68,8 @@ constexpr uint16_t BASE_P04_14 = 0;      // accel time, ms per 1000 rpm      (ma
 constexpr uint16_t BASE_P04_15 = 0;      // decel time, ms per 1000 rpm      (manual default 0)
 constexpr uint16_t BASE_P01_20 = 0x0000; // stop methods: the panel shows n.dcba, enter 0xdcba (n.0000 -> 0x0000)  [restart]
 constexpr uint16_t BASE_P01_22 = 0;      // quick stop (E-stop) decel time, ms (manual default 0)
+constexpr uint16_t BASE_P00_24 = 0x0303; // RS485 baud: the panel shows n.dcba, enter 0xdcba. A drive the grinder
+                                         // firmware talks to (9600) shows n.0303  [restart]
 
 // =====================================================================================
 // 2. TEST SETTINGS
@@ -92,6 +94,14 @@ constexpr uint16_t QSTOP_START = 300;    // P01-22, stored with the setup
 constexpr float QSTOP_TARGET = 115;      // ms per 1000 rpm, measured
 constexpr float QSTOP_MIN = MIN_RAMP;    // never faster
 constexpr float QSTOP_MAX = 130;
+
+// Faster RS485 while tuning: more samples per second (measurements, quick-stop timing). P00-24 in
+// DanielC's table (SG98-SG64 firmware, the one that set these drives to 115200 in the field: the
+// panel then shows n.0707): 0x0303 9600, 0x0404 19200, 0x0505 38400, 0x0606 57600, 0x0707 115200,
+// always 8N1. Written with the setup (takes effect at that same drive restart); 'N' or 'R' put the
+// baseline back. The tuner finds the drive at either rate, so a missed restart only means 9600.
+constexpr uint32_t FAST_BAUD = 115200;
+constexpr uint16_t FAST_P00_24 = 0x0707;
 static_assert(TUNE_RAMP >= MIN_RAMP && ACCEL_RAMP >= MIN_RAMP && DECEL_RAMP >= MIN_RAMP && STORED_RAMP >= MIN_RAMP,
               "no ramp faster than MIN_RAMP (100 ms per 1000 rpm)");
 
@@ -110,6 +120,7 @@ constexpr float OFF_TARGET = 0.25f;      // mean rpm more than 25 % off target =
 
 // Registers (0x2GII = P0G-II, CiA402 objects at their index)
 namespace R {
+constexpr uint16_t P00_24 = 0x2024;
 constexpr uint16_t P01_01 = 0x2101, P01_02 = 0x2102, P01_20 = 0x2120, P01_22 = 0x2122;
 constexpr uint16_t P02_10 = 0x2210, P02_11 = 0x2211, P08_20 = 0x2820;
 constexpr uint16_t P04_00 = 0x2400, P04_02 = 0x2402, P04_06 = 0x2406, P04_07 = 0x2407, P04_14 = 0x2414, P04_15 = 0x2415;
@@ -140,15 +151,18 @@ uint16_t highBound(int i) {
 HardwareSerial& bus = Serial1;
 constexpr uint8_t SLAVE = 1;
 constexpr uint16_t TIMEOUT_MS = 100;
-constexpr uint16_t GAP_MS = 4;            // >= 3.5 characters at 9600
+uint32_t busBaud = 9600;
+uint32_t gapUs = 4000;                    // quiet line before a request: >= 3.5 characters (Modbus)
 uint32_t lastBusUs = 0;
 uint32_t silentWrites = 0;
 
-void busBegin() {
+void busBegin(uint32_t baud) {
+    busBaud = baud;
+    gapUs = baud > 19200 ? 2000 : 4000;   // Modbus: 1.75 ms above 19200, 3.5 characters (3.6 ms) at 9600
     bus.end();
     pinMode(PIN_RS485_DE, OUTPUT);
     digitalWrite(PIN_RS485_DE, LOW);
-    bus.begin(9600, SERIAL_8N1, PIN_RS485_RX, PIN_RS485_TX);
+    bus.begin(baud, SERIAL_8N1, PIN_RS485_RX, PIN_RS485_TX);
     bool ok = bus.setPins(-1, -1, -1, PIN_RS485_DE);   // DE = UART RTS
     ok = ok && bus.setHwFlowCtrlMode(UART_HW_FLOWCTRL_DISABLE);
     ok = ok && bus.setMode(UART_MODE_RS485_HALF_DUPLEX);
@@ -177,7 +191,7 @@ size_t finish(uint8_t* f, size_t n) {
 uint8_t rx[16];
 bool transact(const uint8_t* req, size_t n, size_t expectLen) {
     while(bus.available()) bus.read();   // a late reply to an earlier request
-    while((uint32_t)(micros() - lastBusUs) < GAP_MS * 1000UL) delayMicroseconds(200);
+    while((uint32_t)(micros() - lastBusUs) < gapUs) delayMicroseconds(100);
     bus.write(req, n);
     bus.flush();
     const uint32_t t0 = millis();
@@ -186,7 +200,7 @@ bool transact(const uint8_t* req, size_t n, size_t expectLen) {
     for(;;) {
         while(bus.available() && len < sizeof(rx)) { rx[len++] = bus.read(); lastRx = micros(); }
         if(len >= expectLen) break;
-        if(len > 0 && (uint32_t)(micros() - lastRx) > 5000) break;   // short (exception) frame
+        if(len > 0 && (uint32_t)(micros() - lastRx) > gapUs + 1000) break;   // short (exception) frame
         if(len == 0 && millis() - t0 > TIMEOUT_MS) break;
     }
     lastBusUs = micros();
@@ -334,7 +348,7 @@ struct Result {
 Result result = {};
 Preferences prefs;
 
-constexpr uint8_t SETUP_VERSION = 2;   // 2: with the quick stop (P01-20 / P01-22)
+constexpr uint8_t SETUP_VERSION = 3;   // 2: with the quick stop (P01-20 / P01-22), 3: and 115200 baud
 bool setupDone() { return prefs.getUChar("setupV", 0) == SETUP_VERSION; }
 void setSetupDone(bool on) { prefs.putUChar("setupV", on ? SETUP_VERSION : 0); }
 void saveResult() { prefs.putBytes("result", &result, sizeof(result)); }
@@ -534,6 +548,55 @@ Eval evaluate(const uint16_t* v, const char* label) {
 }
 
 // ================================================================ the run ====
+// The drive at the rate the bus is on, else the fast rate, else 9600 (8N1, DanielC's framing)
+bool answersAt(uint32_t baud) {
+    if(baud != busBaud) busBegin(baud);
+    uint16_t sw;
+    for(int i = 0; i < 3; i++) {   // the first request after a rate switch can get lost
+        if(readRegs(R::STATUS, 1, &sw)) return true;
+        delay(100);
+    }
+    return false;
+}
+
+bool findDrive() {
+    const uint32_t first = busBaud;
+    const uint32_t order[] = {first, FAST_BAUD, 9600};
+    for(int i = 0; i < 3; i++) {
+        const uint32_t b = order[i];
+        if(i > 0 && b == first) continue;   // tried already
+        if(answersAt(b)) {
+            Serial.printf("# drive answers at %lu baud%s\n", (unsigned long)b,
+                          b == FAST_BAUD ? "" : setupDone() ? " (not at the fast rate: P00-24 didn't take, tuning is slower)" : "");
+            prefs.putULong("baud", b);
+            return true;
+        }
+    }
+    return false;
+}
+
+// P00-24 stored (Save on / write / Save on / Save off). It may switch at once (manual) or at the next
+// restart (DanielC, field reports): the Save words go out at whichever rate answers afterwards.
+void writeBaud(uint16_t word, uint32_t newBaud) {
+    const uint32_t oldBaud = busBaud;
+    saveOn();
+    write06(R::P00_24, word);
+    if(answersAt(oldBaud)) {
+        saveOn();
+        saveOff();
+        Serial.printf("# P00-24 = 0x%04X stored: the drive changes to %lu baud at its next restart\n", word,
+                      (unsigned long)newBaud);
+    } else if(answersAt(newBaud)) {
+        saveOn();
+        saveOff();
+        Serial.printf("# P00-24 = 0x%04X: the drive switched to %lu baud at once (stored)\n", word, (unsigned long)newBaud);
+    } else {
+        Serial.printf("!! after P00-24 = 0x%04X the drive answers at neither %lu nor %lu baud: restart the drive,\n",
+                      word, (unsigned long)oldBaud, (unsigned long)newBaud);
+        Serial.println("!! the tuner looks for it at both. Still nothing: the grinder firmware's Drive recovery finds it.");
+    }
+}
+
 bool checkReady() {
     if(!BASELINE_FILLED_IN) {
         Serial.println("!! Fill in the BASELINE at the top of test_fw/jmc_tune/main.cpp with your drive's panel values,");
@@ -541,12 +604,8 @@ bool checkReady() {
         show("Baseline not filled in", "See the serial monitor");
         return false;
     }
-    uint16_t sw;
-    for(int i = 0; i < 3; i++) {
-        if(readRegs(R::STATUS, 1, &sw)) return true;
-        delay(200);
-    }
-    Serial.println("!! no answer from the drive (status word): grinder on? RS485 cable?");
+    if(findDrive()) return true;
+    Serial.println("!! no answer from the drive at 9600 or 115200: grinder on? RS485 cable?");
     show("No answer from the drive", "Check cable/power.\nSTART = try again");
     return false;
 }
@@ -577,6 +636,7 @@ void writeSetup() {
     Serial.printf("# After the restart, check on the panel: P01-20 must show n.%X%X%X%X (if it shows the 2 on the\n",
                   (P01_20_SETUP >> 12) & 0xF, (P01_20_SETUP >> 8) & 0xF, (P01_20_SETUP >> 4) & 0xF, P01_20_SETUP & 0xF);
     Serial.println("# right instead, the digit order is the other way round: tell us, and 'R' restores).");
+    if(busBaud != FAST_BAUD) writeBaud(FAST_P00_24, FAST_BAUD);   // last: it may switch at once
     setSetupDone(true);
     Serial.println("# NOW: switch the grinder off and on again (restarts the drive), then press START again.");
     show("Restart the drive", "Grinder off and on,\nthen press START");
@@ -679,6 +739,12 @@ void tune() {
     apply(base);
     if(!motorStart(TEST_RPM, TUNE_RAMP, TUNE_RAMP)) return;
     if(!modeTakes()) return;
+    {   // how fast the measurements come: shown in the log
+        float r;
+        const uint32_t t0 = micros();
+        for(int i = 0; i < 30; i++) readRpm(&r);
+        Serial.printf("# bus: %lu baud, %.0f speed reads per second\n", (unsigned long)busBaud, 30e6f / (micros() - t0));
+    }
 
     // Baseline twice: the reference, and how much the score wanders by itself (noise)
     baseUnstableSd = 1e9f;
@@ -852,6 +918,7 @@ void restoreBaseline() {
     write06(R::P01_22, BASE_P01_22);
     const bool saved = saveOn();
     saveOff();
+    if(busBaud != 9600 || BASE_P00_24 != 0x0303) writeBaud(BASE_P00_24, 9600);   // last: it may switch at once
     setSetupDone(false);
     Serial.printf("# done, Save %s. Switch the grinder off and on again (drive restart).\n", saved ? "ok" : "not acknowledged");
     if(BASE_P04_14 < MIN_RAMP || BASE_P04_15 < MIN_RAMP)
@@ -885,6 +952,15 @@ void jog() {
     }
 }
 
+// 'N': only the baud back to the baseline (for the grinder firmware, which talks at 9600)
+void normalBaud() {
+    Serial.println("\n# ==== BAUD back to the baseline (P00-24) ====");
+    write06(R::CONTROL, CW_CONNECT);
+    writeBaud(BASE_P00_24, 9600);
+    Serial.println("# Switch the grinder off and on, then upload the grinder firmware.");
+    show("Baud back to normal", "Grinder off and on,\nthen the grinder firmware");
+}
+
 void help() {
     Serial.println();
     Serial.printf("# JMC tuner - speed mode, %d rpm, torque limit %d %% (settings at the top of test_fw/jmc_tune/main.cpp)\n",
@@ -893,7 +969,8 @@ void help() {
     Serial.println("#   p  print the saved result, ready for drive_jmc.cpp");
     Serial.println("#   j  jog: 12 s at the test speed with the drive's current values, spread every second");
     Serial.println("#   b  write the best values found onto the drive (RAM only)");
-    Serial.println("#   R  restore the baseline on the drive (then restart the drive)");
+    Serial.println("#   N  RS485 back to the baseline rate (9600) for the grinder firmware (then restart the drive)");
+    Serial.println("#   R  restore the baseline on the drive, rate included (then restart the drive)");
     Serial.println("#   E  erase the saved result and setup note");
     Serial.println("#   x  stop the motor at once (or press START)   h  this help");
     Serial.printf("# Ramps never faster than %u ms per 1000 rpm. Tuning writes are RAM only.\n", MIN_RAMP);
@@ -908,7 +985,7 @@ void run(char c) {
     missed = 0;
     driveLost = false;
     bool ready = checkReady();
-    if(ready && c != 'R' && !(c == 's' && needsSetup())) saveOff();   // everything after this: RAM only
+    if(ready && c != 'R' && c != 'N' && !(c == 's' && needsSetup())) saveOff();   // everything after this: RAM only
     if(ready) {
         switch(c) {
             case 's':
@@ -923,6 +1000,7 @@ void run(char c) {
             case 'j': jog(); break;
             case 'b': applyBest(); break;
             case 'R': restoreBaseline(); break;
+            case 'N': normalBaud(); break;
             default: break;
         }
     }
@@ -944,7 +1022,7 @@ void setup() {
     digitalWrite(PIN_BTN_LED, HIGH);
     uiInit();
     prefs.begin("jmctune", false);
-    busBegin();
+    busBegin(prefs.getULong("baud", 9600));
     show(needsSetup() ? "Ready (setup first)" : "Ready", "Press START\nor type 's'");
     delay(500);
     help();
@@ -980,7 +1058,7 @@ void loop() {
     pendingCmd = 0;
     switch(c) {
         case 'S': startButton(); lastPrompt = millis(); break;
-        case 's': case 'j': case 'b': case 'R': run(c); lastPrompt = millis(); break;
+        case 's': case 'j': case 'b': case 'R': case 'N': run(c); lastPrompt = millis(); break;
         case 'p': printResult(); break;
         case 'E': prefs.clear(); result = {}; Serial.println("# saved result and setup note erased"); break;
         case 'h': help(); break;

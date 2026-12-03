@@ -11,7 +11,7 @@ build them into the grinder firmware.
 
 You need part [1. Setting up](1-setup.md) done, with the `test/jmc-save-clear` branch selected.
 
-## Step 1: Read 12 settings off the drive's display
+## Step 1: Read 13 settings off the drive's display
 
 The drive accepts new settings over the cable, but doesn't tell the controller its current ones.
 So you read them off the drive's own display and type them in. They're also what the tuner puts
@@ -36,6 +36,7 @@ Write down what the display shows for each one:
 | P04-15 | Deceleration time | 0 | |
 | P01-20 | Stop methods (`n.` and 4 digits) | n.0000 | |
 | P01-22 | Emergency-stop time | 0 | |
+| P00-24 | Cable speed (`n.` and 4 digits) | n.0303 | |
 
 **Write the numbers without the decimal point:** a display showing `40.0` means `400`.
 
@@ -54,8 +55,8 @@ Write down what the display shows for each one:
 
 3. In each `BASE_...` line, replace the number between `=` and `;` with your value. Leave the
    rest of the line alone.
-4. **P01-20 is written differently:** the four digits after `n.`, with `0x` in front. The display
-   shows `n.0000` → type `0x0000`. It shows `n.0102` → type `0x0102`.
+4. **P01-20 and P00-24 are written differently:** the four digits after `n.`, with `0x` in front.
+   The display shows `n.0000` → type `0x0000`. It shows `n.0303` → type `0x0303`.
 5. Change `BASELINE_FILLED_IN = false` into **`BASELINE_FILLED_IN = true`**.
 6. **Save the file:** **Ctrl+S** (Mac: **Cmd+S**). A white dot on the file's tab means it's not
    saved yet; after saving it turns into an ×.
@@ -79,8 +80,9 @@ save, and upload again.
 
 ## Step 4: Setup, then restart the drive
 
-1. Press **START**. The motor doesn't turn yet. The tuner puts the drive in the mode it needs; the
-   screen says **Restart the drive**.
+1. Press **START**. The motor doesn't turn yet. The tuner puts the drive in the mode it needs, and
+   makes the cable connection faster (so it can measure more precisely). The screen says
+   **Restart the drive**.
 2. Switch the grinder **off**, wait 5 seconds, switch it **on**. The monitor continues by itself
    (if it closed, start it again with the second command of step 3).
 3. **Check the drive's display:** P01-20 must now start with a **2** (`n.2...`). If the 2 is on the
@@ -111,12 +113,20 @@ The result also stays on the controller: upload the tuner again any time and typ
 
 ## Step 7: Put the grinder firmware back
 
-```
-pio run -e sg-drive-v1 -t upload
-```
+1. **Slow the cable connection down again:** start the monitor (second command of step 3), type
+   **`N`**, then stop the monitor (**Ctrl+C**). The screen says **Baud back to normal**.
+2. Switch the grinder **off**, wait 5 seconds, switch it **on**.
+3. Upload the grinder firmware:
 
-On its first start, the grinder firmware sets the drive back to how it runs the motor, and asks for
-one drive restart (*"First use, reboot drive"*): switch the grinder off and on.
+   ```
+   pio run -e sg-drive-v1 -t upload
+   ```
+
+4. On its first start, the grinder firmware sets the drive back to how it runs the motor and asks
+   for one more drive restart (*"First use, reboot drive"*): switch the grinder off and on.
+
+**Forgot step 1?** The grinder screen says it can't reach the drive. Go to *Menu → Advanced →
+Drive recovery* and choose **Start**: it finds the drive and fixes the connection.
 
 ## Good to know
 
@@ -127,5 +137,5 @@ one drive restart (*"First use, reboot drive"*): switch the grinder off and on.
 | **Drive not answering** | The grinder was switched off, or the drive cable is loose. Switch it on and start step 5 again. |
 | `UNSTABLE` lines in the monitor | Normal: a setting went too far, the tuner went straight back. |
 | An alarm on the drive's display (`AL.` and a number) | Write it down, grinder off and on, send us the code and the log. |
-| **Undo everything** | Upload the tuner (step 3), type **`R`**, then switch the grinder off and on. Your values from step 1 are put back. |
+| **Undo everything** | Upload the tuner (step 3), type **`R`**, then switch the grinder off and on. Your values from step 1 are put back, the cable speed included. |
 | Try the found settings by ear | Type **`b`** (puts them on, until the next restart), then **`j`** (12 seconds at 800 rpm with the spread shown). |
