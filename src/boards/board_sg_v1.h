@@ -61,6 +61,7 @@
 #define BOARD_STRONG_PULLUPS  0     // pull-ups sit behind series resistors: the self-test only checks
                                     // that each input rests high (no internal pull-down test)
 #define BOARD_BOOT_ANIMATION  0     // backlight pulled up at power-on: no fade-in animation
+#define BOARD_RS485_SWAP      0     // no "RS485 lines" setting: the V1 board has its own drive cable
 #define BOARD_DEFAULT_DRIVE   1     // default drive type: 1 = JMC
 
 // ---- UI layout ----

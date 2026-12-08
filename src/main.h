@@ -58,6 +58,8 @@ enum Menu4Items {     // Advanced
     SETMOTORACCEL,    // spin-up / stop ramp, 1..5 (4 = drive stock), only shown for drives that support it (RT)
     SETMOTORDIR,      // 0 = normal, 1 = reversed (sign of every speed command, not a drive register)
     SETDRIVETYPE,
+    RS485_LINES,      // 0 = normal, 1 = A/B swapped in the cable (RX/TX inverted). V2 + TSE only;
+                      // confirming 1 runs the link test (drive_link_test_run)
     DRIVE_RECOVERY,   // action: find a drive other firmware set to another baud rate (JMC, TSE only)
     DRIVE_RESET,      // action: drive settings back to their original values (JMC, TSE only)
     RESET,

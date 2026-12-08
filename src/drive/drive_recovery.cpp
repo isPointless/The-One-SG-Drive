@@ -31,6 +31,7 @@
 #include <limits.h>
 #include "../main.h"
 #include "../boards/board.h"
+#include "../pdata.h"
 #include "../ui_safe.h"
 
 namespace {
@@ -289,8 +290,9 @@ Found scan(bool jmc) {
 
     for(int fi = 0; fi < nFramings; fi++) {
         for(int bi = 0; bi < nBauds; bi++) {
-            char detail[40];
-            snprintf(detail, sizeof(detail), "Trying %lu baud %s", (unsigned long)bauds[bi], framings[fi].name);
+            char detail[64];
+            snprintf(detail, sizeof(detail), "Trying %lu baud %s%s", (unsigned long)bauds[bi], framings[fi].name,
+                     modbus_lines_swapped() ? ", RS485 lines swapped" : "");
             show("Searching for the drive...", detail);
             progress(step++, total);
             Found f;
@@ -735,7 +737,10 @@ void drive_recovery_run() {
     writeAck = NONE;
     prepCw = prepSave = NONE;
     lv_label_set_text(hintL, "Please wait...");
-    Serial.printf("recovery: %s drive\n", jmc ? "JMC" : "TSE");
+    const char* lines = !drive_link_swap_supported(drive_type()) ? ""
+                        : modbus_lines_swapped()                  ? ", RS485 lines swapped"
+                                                                  : ", RS485 lines normal";
+    Serial.printf("recovery: %s drive%s\n", jmc ? "JMC" : "TSE", lines);
 
     Found f;
     uint16_t target = 0;
@@ -800,12 +805,13 @@ void drive_recovery_run() {
     const char* ack = writeAck == VALUE ? "ack" : writeAck == EXCEPTION ? "refused" : "no reply";
     const char* save = !jmc ? "" : storeState == STORE_OK ? ", Save: ok" : storeState == STORE_FAIL ? ", Save: FAILED" : ", Save: -";
     char detail[200] = "";
+    int n = 0;
+    auto add = [&](const char* fmt, auto... v) {
+        if(n >= 0 && n < (int)sizeof(detail)) n += snprintf(detail + n, sizeof(detail) - n, fmt, v...);
+    };
     if(f.found) {
-        int n = snprintf(detail, sizeof(detail), "Found: %lu %s, %s was %s", (unsigned long)f.baud, f.framing.name,
-                         regName, was);
-        auto add = [&](const char* fmt, auto... v) {
-            if(n >= 0 && n < (int)sizeof(detail)) n += snprintf(detail + n, sizeof(detail) - n, fmt, v...);
-        };
+        add("Found: %lu %s, %s was %s", (unsigned long)f.baud, f.framing.name, regName, was);
+        if(!jmc && f.rawValid) add(" (= %lu baud)", (unsigned long)f.raw * 100);   // PA72 = baud / 100
         auto okv = [](Answer a) { return a == VALUE ? "ok" : a == EXCEPTION ? "err" : "-"; };
         if(writeState == NOT_WRITTEN) add("\nNothing written");
         else if(writeState == ALREADY_IN) add("\nWaiting for drive restart%s", save);
@@ -824,6 +830,16 @@ void drive_recovery_run() {
             add("\n%s: P01-01 %s, P00-24 %s", diag.row[i].framing, a1, a2);
         }
     }
+    // TSE on the V2 board: the cable may have A and B swapped. Always say which lines this run used,
+    // and when nothing answered, point at the other setting (its link test searches every rate too).
+    if(drive_link_swap_supported(drive_type())) {
+        const bool swapped = modbus_lines_swapped();
+        if(n > 0) add("\n");
+        if(o == NOT_FOUND)
+            add(swapped ? "Searched with RS485 lines = Swapped. A straight\ncable needs Advanced > RS485 lines = Normal."
+                        : "Searched with RS485 lines = Normal. A cable with\nA and B swapped needs RS485 lines = Swapped.");
+        else add("RS485 lines: %s", swapped ? "Swapped" : "Normal");
+    }
     Serial.printf("recovery: result: %s\n%s\n", title, detail);
 
     lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
@@ -841,3 +857,235 @@ void drive_recovery_run() {
     ESP.restart();
     for(;;) {}
 }
+
+// ---------------------------------------------------------------- RS485 link test ----
+// Advanced > RS485 lines = Swapped (V2 board, TSE). With the lines swapped every bit is inverted at
+// the transceiver; the UART inverts RX and TX back (modbus.cpp). Whether that gives a link good
+// enough to run a servo on is measured here, on the drive itself:
+//  1. quiet line, LINK_IDLE_MS, nothing sent: not a single byte may come in. The idle level now
+//     rests on the drive's bias alone; a weak or missing bias shows up here as noise.
+//  2. find the drive, swapped, at every rate it may be on (TSE_BAUDS: other firmware may have
+//     changed PA72, see the recovery): it must answer, and as the selected drive (identify).
+//  3. LINK_TEST_READS reads at that rate, short (the probe, 2 words) and long (10 words) in turn, all
+//     of static settings: every one answered, intact (CRC), never refused, the same values each
+//     time. No byte may come in outside a reply.
+//  4. the quiet line once more, at that rate, after all that traffic.
+// Pass = all of it, perfect (also when the drive is not on 9600: the screen then sends the user to
+// Drive recovery, which runs with the lines swapped). The setting is the user's: Swapped stays
+// stored whatever the outcome; the outcome is stored next to it (LINK_TEST_FLAG), the menu shows it
+// and the result screen says what to do. Not found swapped: the same search with normal lines tells
+// whether the cable is simply not swapped. Reads only: nothing is written to the drive.
+#if BOARD_RS485_SWAP
+namespace {
+constexpr int LINK_TEST_READS = 300;      // about 15 s at 9600 8N2, less at a higher rate
+constexpr uint32_t LINK_IDLE_MS = 1000;
+constexpr int LINK_LONG_WORDS = 10;
+
+struct LinkResult {
+    bool found = false;            // the drive answered with the lines swapped ...
+    uint32_t baud = 0;             // ... at this rate
+    bool rightDrive = false;       // ... as the selected drive
+    uint32_t normalBaud = 0;       // not found swapped: rate it answers at with normal lines (0 = none)
+    int ok = 0, refused = 0, mismatched = 0;
+    uint32_t lost = 0, damaged = 0, stray = 0, echo = 0;
+    uint32_t idleNoise = 0;        // bytes on the quiet line, before and after
+    uint32_t maxReplyMs = 0;
+    bool noisy() const { return idleNoise + stray > 0; }
+    bool pass() const {
+        return found && rightDrive && ok == LINK_TEST_READS && refused == 0 && mismatched == 0 && lost == 0 &&
+               damaged == 0 && !noisy();
+    }
+};
+
+uint32_t listenQuiet() {
+    modbus_stats_reset();
+    pumpFor(LINK_IDLE_MS);
+    return modbus_stats().strayBytes;
+}
+
+// Every rate the TSE may be on, the drive's probe read a few times at each. Returns the first
+// answer (VALUE: values in lastRead; EXCEPTION: something answered) and its rate in baud.
+Answer searchDrive(const DriveBackend& d, const Request& probe, bool swapped, uint32_t& baud) {
+    modbus_set_lines_swapped(swapped);
+    const int n = sizeof(TSE_BAUDS) / sizeof(TSE_BAUDS[0]);
+    for(int i = 0; i < n; i++) {
+        char detail[48];
+        snprintf(detail, sizeof(detail), "%s lines, trying %lu baud", swapped ? "Swapped" : "Normal",
+                 (unsigned long)TSE_BAUDS[i]);
+        show(swapped ? "Looking for the drive with the RS485 lines swapped..."
+                     : "No answer swapped. Trying normal lines...", detail);
+        progress(i, n);
+        openBus(TSE_BAUDS[i], d.bus.serialConfig);   // short reply timeout while searching
+        for(int attempt = 0; attempt < 3; attempt++) {
+            const Answer a = readReg(probe.reg, probe.count);
+            if(a != NONE) {
+                baud = TSE_BAUDS[i];
+                return a;
+            }
+        }
+    }
+    return NONE;
+}
+
+void runLinkTest(const DriveBackend& d, LinkResult& res) {
+    const Request probe = d.probe(0);
+    uint16_t refShort[LINK_LONG_WORDS], refLong[LINK_LONG_WORDS];
+    bool refLongValid = false;
+
+    modbus_set_lines_swapped(true);
+    openBus(d.bus.baud, d.bus.serialConfig);
+    show("Listening to the quiet line (swapped)...");
+    res.idleNoise = listenQuiet();
+    Serial.printf("link test: %s, lines swapped, quiet line: %lu bytes\n", d.name, (unsigned long)res.idleNoise);
+
+    const Answer a = searchDrive(d, probe, true, res.baud);
+    res.found = a != NONE;
+    if(!res.found) {
+        if(searchDrive(d, probe, false, res.normalBaud) == NONE) res.normalBaud = 0;
+        Serial.printf("link test: no answer swapped; normal lines: %s %lu\n", res.normalBaud ? "answers at" : "no answer",
+                      (unsigned long)res.normalBaud);
+        return;
+    }
+    res.rightDrive = a == VALUE && d.identify(probe) == Ident::FOUND;
+    Serial.printf("link test: answers swapped at %lu baud: 0x%04X 0x%04X (%s)\n", (unsigned long)res.baud, lastRead[0],
+                  lastRead[1], res.rightDrive ? d.name : "not this drive type");
+    if(!res.rightDrive) return;
+    memcpy(refShort, lastRead, probe.count * 2);
+
+    char detail[48];
+    snprintf(detail, sizeof(detail), "Found at %lu baud, %d reads", (unsigned long)res.baud, LINK_TEST_READS);
+    show("Reading the drive over and over.\nNothing is written to it.", detail);
+    openBus(res.baud, d.bus.serialConfig, d.bus.responseTimeoutMs);   // the normal reply timeout
+    modbus_stats_reset();
+    for(int i = 0; i < LINK_TEST_READS; i++) {
+        const bool isLong = i & 1;
+        const uint16_t count = isLong ? LINK_LONG_WORDS : probe.count;
+        const uint32_t t0 = millis();
+        const Answer r = readReg(probe.reg, count);
+        const uint32_t ms = millis() - t0;
+        if(r == VALUE) {
+            res.ok++;
+            if(ms > res.maxReplyMs) res.maxReplyMs = ms;
+            if(isLong && !refLongValid) {
+                memcpy(refLong, lastRead, count * 2);
+                refLongValid = true;
+            } else if(memcmp(isLong ? refLong : refShort, lastRead, count * 2) != 0) {
+                res.mismatched++;
+            }
+        } else if(r == EXCEPTION) {
+            res.refused++;
+        }
+        if(i % 10 == 0) progress(i, LINK_TEST_READS);
+    }
+    progress(LINK_TEST_READS, LINK_TEST_READS);
+    const ModbusStats st = modbus_stats();
+    res.lost = st.timeouts;
+    res.damaged = st.badFrames;
+    res.stray = st.strayBytes;
+    res.echo = st.echoBytes;
+    show("Listening to the quiet line again...", detail);
+    res.idleNoise += listenQuiet();
+    Serial.printf("link test: %d/%d ok, %lu lost, %lu damaged, %d refused, %d values changed, %lu stray bytes, "
+                  "%lu echo bytes dropped (%lu requests), slowest %lu ms, quiet line: %lu bytes in total\n",
+                  res.ok, LINK_TEST_READS, (unsigned long)res.lost, (unsigned long)res.damaged, res.refused,
+                  res.mismatched, (unsigned long)res.stray, (unsigned long)res.echo, (unsigned long)st.requests,
+                  (unsigned long)res.maxReplyMs, (unsigned long)res.idleNoise);
+}
+}
+
+void drive_link_test_run() {
+    const DriveBackend& d = drive();
+    if(commStatus == COMM_CONNECTED) motorOff();   // stopped and servo off, the normal way (blocking)
+    motor_setRPM = 0;
+    modbus_wait_idle();
+    uiInit("RS485 link test");
+    lv_label_set_text(hintL, "Please wait, up to 30 s. The motor stays off.");
+
+    LinkResult res;
+    runLinkTest(d, res);
+    modbus_end();
+
+    // The setting is the user's: Swapped stays whatever the test says (stored before the test, see
+    // io.cpp). The outcome is stored next to it, the menu shows it; the screen says what to do.
+    const bool pass = res.pass();
+    const LinkTest outcome = pass ? (res.baud == d.bus.baud ? LINK_OK : LINK_OK_BAUD)
+                             : !res.found       ? (res.normalBaud ? LINK_NOT_SWAPPED : LINK_NO_ANSWER)
+                             : !res.rightDrive  ? LINK_WRONG_DRIVE
+                                                : LINK_UNSTABLE;
+    pdata_set_flag(LINK_TEST_FLAG, outcome);
+    Serial.printf("link test: %s (%s), RS485 lines: Swapped\n", pass ? "PASS" : "FAIL", link_test_text(outcome));
+
+    // Result: title, what happened (body, 2 lines), then what it means and what to do, with the
+    // numbers (detail, up to 4 short lines)
+    const lv_color_t green = lv_color_hex(0x4AFF4A), yellow = lv_color_hex(0xFFD54A), red = lv_color_hex(0xFF5A5A);
+    const char* title = "";
+    const char* body = "";
+    char detail[220] = "";
+    lv_color_t color = red;
+    int n = 0;
+    auto add = [&](const char* fmt, auto... v) {
+        if(n >= 0 && n < (int)sizeof(detail)) n += snprintf(detail + n, sizeof(detail) - n, fmt, v...);
+    };
+    switch(outcome) {
+        case LINK_OK:
+            title = "Link OK"; color = green;
+            body = "Swapped lines work without a single error.";
+            add("%d/%d replies intact, no noise on the line.\n", res.ok, LINK_TEST_READS);
+            add("After the restart the drive connects as usual.");
+            break;
+        case LINK_OK_BAUD:
+            title = "Link OK"; color = green;
+            body = "Swapped lines work without a single error.";
+            add("%d/%d replies intact, no noise on the line.\n", res.ok, LINK_TEST_READS);
+            add("The drive is set to %lu baud, this controller\n", (unsigned long)res.baud);
+            add("needs %lu: after the restart, run\nAdvanced > Drive recovery once.", (unsigned long)d.bus.baud);
+            break;
+        case LINK_NOT_SWAPPED:
+            title = "Lines are not swapped"; color = yellow;
+            body = "The drive only answers with normal lines: this cable is straight.";
+            add("Set Advanced > RS485 lines back to Normal.\n");
+            if(res.normalBaud != d.bus.baud)
+                add("Then run Drive recovery: the drive is set\nto %lu baud.", (unsigned long)res.normalBaud);
+            break;
+        case LINK_NO_ANSWER:
+            title = "No answer";
+            body = "No drive answers, swapped or normal, at any baud rate.";
+            add("Check that the drive is switched on and the\ncable is plugged in at both ends.\n");
+            if(res.idleNoise) add("Noise on the quiet line: %lu bytes.\n", (unsigned long)res.idleNoise);
+            add("Choose Swapped again to test once more.");
+            break;
+        case LINK_WRONG_DRIVE:
+            title = "Wrong drive";
+            body = "A drive answers with swapped lines, but not as a TSE.";
+            add("Check Advanced > Drive type: the controller\nonly sets up the drive type selected there.");
+            break;
+        default:   // LINK_UNSTABLE
+            title = "Link not stable";
+            body = "Errors with the lines swapped: not safe to run the motor.";
+            // The main cause first, in words
+            if(res.noisy()) add("Noise: the drive's bias can't hold swapped\nlines quiet (%lu bytes).\n",
+                                (unsigned long)(res.idleNoise + res.stray));
+            else if(res.lost) add("The drive did not answer every read.\n");
+            else if(res.damaged) add("Replies arrived damaged (bad checksum).\n");
+            else if(res.mismatched) add("Replies came back with changed values.\n");
+            else add("The drive refused some reads.\n");
+            add("%d/%d ok, %lu lost, %lu damaged, %d changed\n", res.ok, LINK_TEST_READS, (unsigned long)res.lost,
+                (unsigned long)res.damaged, res.mismatched);
+            add("Check the cable, or set RS485 lines back to Normal.");
+            break;
+    }
+    Serial.printf("link test: %s: %s\n%s\n", title, body, detail);
+
+    lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(titleL, title);
+    lv_obj_set_style_text_color(titleL, color, 0);
+    show(body, detail);
+    // Always clear what the setting is now
+    lv_label_set_text(hintL, pass ? "Saved: Swapped.  Press = restart" : "Still saved: Swapped.  Press = restart");
+    pump();
+
+    waitForPress();
+    ESP.restart();
+    for(;;) {}
+}
+#endif  // BOARD_RS485_SWAP

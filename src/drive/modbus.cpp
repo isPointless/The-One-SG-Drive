@@ -11,6 +11,22 @@ uint16_t errorCode = 0;
 int16_t commCounter = 0;
 
 // Direction control is done by the UART itself (RS485 half-duplex mode), see rs485_dir.h.
+//
+// Lines swapped (modbus_set_lines_swapped): A and B change places, the transceiver sees every bit
+// inverted, so the UART inverts RX and TX (the driver output, the receiver input). With that:
+//   - idle: the drive's bias holds its A above its B = our B above our A. The receiver outputs
+//     low, inverted = high = idle (mark) again. Without that bias (drive off, cable out) the
+//     transceiver's own fail-safe gives high = a held break after the inversion: nothing comes in,
+//     the requests time out as with no drive.
+//   - transmit: the UART's TX idles low now, which drives our B above our A = the drive's A above
+//     its B = mark. DE (RTS) is not inverted: it still frames the outgoing bytes exactly.
+//   - our own frame: DE and RE# are tied (V2), so while we send the receiver is off and its output
+//     floats to the pull-up (high). Normally that is idle; inverted it is a low line: one 0x00
+//     (framing error / break) per request lands in the RX buffer before the reply. A Modbus reply
+//     never starts with 0x00 (it starts with the slave id), so a 0x00 before the first reply byte is
+//     dropped (counted as echoBytes). The UART keeps sending while its receiver sees that low:
+//     the core's RS485 half-duplex mode sets "transmit while receiver busy" (rs485rxby_tx_en).
+// Normal lines: none of this is active, everything runs exactly as before.
 
 namespace {
 HardwareSerial& bus = Serial1;   // UART1; USB-CDC (Serial) and UART0 are not touched
@@ -27,6 +43,8 @@ bool frameReady = false;        // a complete reply sits in response[] for recei
 uint32_t txEndUs = 0;           // when the request is completely on the wire (computed)
 uint32_t lastRxUs = 0;          // last time a byte arrived
 uint32_t idleSinceUs = 0;       // the line has been quiet since then
+bool linesSwapped = false;      // RS485 A/B swapped: RX and TX inverted (from the next modbus_init)
+ModbusStats stats = {};
 
 int32_t elapsedUs(uint32_t since) {
     return (int32_t)(micros() - since);
@@ -70,6 +88,11 @@ uint8_t expectedReplyLength() {
 void pollRx() {
     while(bus.available()) {
         const uint8_t b = bus.read();
+        if(linesSwapped && inFlight && rxLen == 0 && b == 0x00) {   // our own request, seen inverted
+            stats.echoBytes++;
+            continue;
+        }
+        if(!inFlight) stats.strayBytes++;
         lastRxUs = micros();
         idleSinceUs = lastRxUs;
         if(inFlight && rxLen < sizeof(response)) response[rxLen++] = b;
@@ -87,6 +110,7 @@ void pollRx() {
     } else if(rxLen == 0 && elapsedUs(txEndUs) >= (int32_t)profile.responseTimeoutMs * 1000) {
         inFlight = false;                                            // no reply at all
         idleSinceUs = micros();
+        stats.timeouts++;
     }
 }
 
@@ -118,6 +142,7 @@ void send(const uint8_t* data, size_t length, uint8_t requestType) {
     inFlight = true;
     bus.write(data, length);
     commCounter++;
+    stats.requests++;
 }
 
 int16_t handleException() {
@@ -129,6 +154,8 @@ int16_t handleException() {
     DBG("modbus exception %u\n", errorCode);
     return MODBUS_EXCEPTION;
 }
+
+int16_t parseReply();   // below receive()
 
 // Called right after a send: returns the receive() result, or 0 once the transaction
 // ended without a valid reply (timeout or damaged frame).
@@ -148,7 +175,8 @@ void modbus_init(const BusProfile& p) {
     bus.end();
     pinMode(PIN_RS485_DE, OUTPUT);       // receive until the UART owns the pin
     digitalWrite(PIN_RS485_DE, LOW);
-    bus.begin(profile.baud, profile.serialConfig, PIN_RS485_RX, PIN_RS485_TX);
+    // invert = RX and TX inverted (lines swapped); false switches an earlier inversion off again
+    bus.begin(profile.baud, profile.serialConfig, PIN_RS485_RX, PIN_RS485_TX, linesSwapped);
     bool hwOk = bus.setPins(-1, -1, -1, PIN_RS485_DE);   // DE = UART RTS
     hwOk = hwOk && bus.setHwFlowCtrlMode(UART_HW_FLOWCTRL_DISABLE);
     hwOk = hwOk && bus.setMode(UART_MODE_RS485_HALF_DUPLEX);
@@ -167,6 +195,24 @@ void modbus_init(const BusProfile& p) {
     idleSinceUs = micros() - gapUs();
     lastRequestType = 0;
     commCounter = 0;
+    stats = {};
+}
+
+void modbus_set_lines_swapped(bool swapped) {
+    linesSwapped = swapped;
+}
+
+bool modbus_lines_swapped() {
+    return linesSwapped;
+}
+
+const ModbusStats& modbus_stats() {
+    return stats;
+}
+
+void modbus_stats_reset() {
+    pollRx();   // what is already in belongs to before the reset
+    stats = {};
 }
 
 void modbus_end() {
@@ -263,6 +309,14 @@ bool readRegister(uint16_t reg_addr, uint16_t reg_count) {
 int16_t receive() {
     pollRx();
     if(!frameReady) return 0;
+    const int16_t r = parseReply();
+    if(r == 0) stats.badFrames++;
+    return r;
+}
+
+namespace {
+// The complete frame in response[]: register address, MODBUS_EXCEPTION, or 0 = damaged
+int16_t parseReply() {
     frameReady = false;
     const int len = rxLen;
     rxLen = 0;
@@ -313,6 +367,7 @@ int16_t receive() {
         return (response[2] << 8) | response[3];
     }
     return 0;
+}
 }
 
 bool writeConfirm(uint16_t reg_addr, uint16_t value) {
