@@ -241,6 +241,9 @@ void motor_init(DriveType type) {
     currentCal = 0;
     everConnected = false;
     probeExceptions = 0;
+    // RS485 lines swapped (Advanced, V2 board + TSE only): RX/TX inverted. Any other drive: normal lines,
+    // whatever the setting says (it is kept for when the TSE is selected again).
+    modbus_set_lines_swapped(drive_link_swap_supported(type) && Menu4[RS485_LINES].value == 1);
     modbus_init(active->bus);
     startFind(0);
     DBG("drive: %s, %lu baud\n", active->name, (unsigned long)active->bus.baud);

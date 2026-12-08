@@ -27,6 +27,7 @@
 #include <Arduino.h>
 #include "modbus.h"
 #include "../definitions.h"
+#include "../boards/board.h"
 
 // A drive setting with the value it had before this firmware first set the drive up. Hardcoded
 // (from the manuals / a factory drive), never read from the drive: it may already be changed.
@@ -166,6 +167,8 @@ bool Calibrate();                  // call continuously while CALIBRATING; true 
 
 const DriveBackend& drive();
 DriveType drive_type();
+// RS485 lines swapped (Advanced > RS485 lines) offered for this drive: V2 board + TSE only (its cable)
+inline bool drive_link_swap_supported(DriveType type) { return BOARD_RS485_SWAP && type == DRIVE_TSE; }
 const DriveBackend& drive_backend(DriveType type);
 bool drive_running_state();                // grinding / purging / GbW / calibrating: fast telemetry
 // Direction: the firmware works in "user" rpm (positive = grind direction). The backends
