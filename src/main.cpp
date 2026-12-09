@@ -24,7 +24,6 @@ static const char* const OPT_RECOVERY[] = {"Back", "Start"};
 static const char* const OPT_DRIVE_RESET[] = {"Back", "Reset"};
 static const char* const OPT_DRIVE[] = {"TSE", "JMC", "RT"};   // order = DriveType
 static const char* const OPT_DIRECTION[] = {"Normal", "Reversed"};
-static const char* const OPT_RS485[] = {"Normal", "Swapped"};
 static const char* const OPT_ACCEL[] = {"Slowest", "Slower", "Slow", "Normal", "Fast"};   // RT_ACCEL_LEVELS
 #if BOARD_SELFTEST
 static const char* const OPT_ABOUT[] = {"Back", "Re-run self-test"};
@@ -91,7 +90,6 @@ menuEntry Menu4[NUM_MENU4_ITEMS] = {   // Advanced
     {"Motor acceleration",  default_rt_accel,         1,   RT_ACCEL_LEVELS, 1, "MOTORACCEL", "", OPT_ACCEL},
     {"Motor direction",     default_motor_direction,  0,   1,    1,    "MOTORDIR",   "",    OPT_DIRECTION},
     {"Drive type",          default_drive_type,       0,   DRIVE_TYPE_COUNT - 1, 1, "DRIVETYPE", "", OPT_DRIVE},
-    {"RS485 lines",         0,                        0,   1,    1,    "RS485SWAP",  "",    OPT_RS485},
     {"Drive recovery",      0,                        0,   1,    1,    "DRVRECOVER", "",    OPT_RECOVERY},
     {"Drive reset",         0,                        0,   1,    1,    "DRVRESET",   "",    OPT_DRIVE_RESET},
     {"Reset default",       0,                        0,   1,    1,    "RSTALL",     "",    OPT_RESET},
@@ -138,7 +136,6 @@ bool menu_item_visible(int menuNum, int idx) {
     if(menuNum == 4 && idx == SETMOTORACCEL) return drive().supportsAccel;
     if(menuNum == 4 && idx == DRIVE_RECOVERY) return drive_recovery_supported(drive_type());
     if(menuNum == 4 && idx == DRIVE_RESET) return drive_reset_supported(drive_type());
-    if(menuNum == 4 && idx == RS485_LINES) return drive_link_swap_supported(drive_type());
     return true;
 }
 

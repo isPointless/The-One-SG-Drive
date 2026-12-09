@@ -60,8 +60,6 @@
 #define BOARD_STRONG_PULLUPS  1     // plain 10k pull-ups: the self-test checks them against the
                                     // internal pull-down
 #define BOARD_BOOT_ANIMATION  1     // backlight starts off: the boot animation fades it in
-#define BOARD_RS485_SWAP      1     // Advanced > RS485 lines (TSE): some TSE cables have A and B the other way
-                                    // round on the USB-C pair (D+ / D-): RX/TX inverted, with a link test
 #define BOARD_DEFAULT_DRIVE   0     // default drive type: 0 = TSE (see DriveType in drive/drive.h)
 
 // ---- UI layout ----

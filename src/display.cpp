@@ -23,7 +23,6 @@
 #include "main.h"
 #include "gbw.h"
 #include "drive/drive.h"
-#include "drive/drive_recovery.h"
 #include "boards/board.h"
 #include "definitions.h"
 #include "ui_safe.h"
@@ -506,19 +505,6 @@ lv_color_t scaleStatusColor(SCALE_STATUS s) {
     }
 }
 
-// Last RS485 link test (NVS): read once, it only changes right before a restart
-uint8_t linkTestResult() {
-    static int cached = -1;
-    if(cached < 0) cached = pdata_get_flag(LINK_TEST_FLAG);
-    return (uint8_t)cached;
-}
-
-// Lines swapped and a link test that did not pass: the setting is shown in yellow
-bool linkSwapDoubtful() {
-    return drive_link_swap_supported(drive_type()) && Menu4[RS485_LINES].value == 1 &&
-           !link_test_passed(linkTestResult());
-}
-
 const char* errorText(uint8_t e) {
     switch(e) {
         case 1: return "Drive connection failed";
@@ -588,7 +574,6 @@ void itemValueText(int menuNum, int idx, char* buf, size_t n, lv_color_t* color)
     }
     if((menuNum == 1 && (idx == ABOUT || idx == MANUAL)) || (menuNum == 4 && (idx == RESET || idx == DRIVE_RECOVERY || idx == DRIVE_RESET)) ||
        (menuNum == 3 && idx == SAVE_SCALE)) return;
-    if(menuNum == 4 && idx == RS485_LINES && linkSwapDoubtful()) *color = YELLOW;   // test not passed
     if(it.options) {
         const int i = it.value - it.minValue;
         if(i >= 0 && i <= it.maxValue - it.minValue) snprintf(buf, n, "%s", it.options[i]);
@@ -807,16 +792,6 @@ void buildValue(int menuNum, int idx) {
             lv_obj_set_width(note, safeWidth(108 + UI_DY, 32, 14));
             lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 108 + UI_DY);
-        }
-        if(BOARD_RS485_SWAP && menuNum == 4 && idx == RS485_LINES) {
-            // How the last link test went, then what confirming does (one line each: the hint sits below)
-            const uint8_t last = linkTestResult();
-            char text[64];
-            snprintf(text, sizeof(text), "Last link test: %s", link_test_text(last));
-            lv_obj_t* status = label(FONT_XS, last == LINK_NOT_RUN ? GRAY : link_test_passed(last) ? GREEN : YELLOW, text);
-            lv_obj_align(status, LV_ALIGN_TOP_MID, 0, 106 + UI_DY);
-            lv_obj_t* note = label(FONT_XS, GRAY, "Confirm Swapped to run the link test (30 s)");
-            lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 122 + UI_DY);
         }
         if(menuNum == 3 && idx == SAVE_SCALE) {
             String mac, name;
