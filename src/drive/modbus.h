@@ -34,24 +34,6 @@ struct BusProfile {
     uint16_t activeIntervalMs;   // telemetry poll interval while running (0 = as fast as the bus allows)
 };
 
-// RS485 A/B swapped in the cable (some TSE cables: the drive end has A and B the other way round
-// on the USB-C pair). Swapping A and B inverts the differential signal, so the UART inverts both
-// RX and TX: data and idle level are right again, DE (RTS) stays as it is. Taken over by the next
-// modbus_init(); false = the normal, unchanged behaviour. See modbus.cpp for what it changes.
-void modbus_set_lines_swapped(bool swapped);
-bool modbus_lines_swapped();
-
-// Bus counters (since modbus_init or modbus_stats_reset): the link test reads them, serial logs them
-struct ModbusStats {
-    uint32_t requests;      // sent
-    uint32_t timeouts;      // no byte at all within responseTimeoutMs
-    uint32_t badFrames;     // a reply came in but was damaged (CRC, length, address, function)
-    uint32_t strayBytes;    // bytes while no reply was expected (noise, late replies)
-    uint32_t echoBytes;     // lines swapped: our own transmission's 0x00 dropped before a reply
-};
-const ModbusStats& modbus_stats();
-void modbus_stats_reset();
-
 void modbus_init(const BusProfile& profile);
 void modbus_end();          // UART off, DE held low (receive); used before deep sleep
 const BusProfile& modbus_profile();

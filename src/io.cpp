@@ -287,19 +287,6 @@ void do_io() {
                     if(start && commStatus != COMM_CONNECTED && drive_recovery_supported(drive_type())) {
                         drive_recovery_run();   // takes over screen and bus, restarts when done
                     }
-#if BOARD_RS485_SWAP
-                } else if(menu4Selected == RS485_LINES) {
-                    if(Menu4[RS485_LINES].value == 1) {
-                        // Swapped: stored as chosen, then the link test, every time it is confirmed
-                        // (also to test again). Takes over screen and bus, restarts when done.
-                        pdata_write(2);
-                        drive_link_test_run();
-                    } else if(originalValue != 0) {
-                        pdata_write(2);   // back to Normal: the bus as before, after a clean start
-                        motorOff();
-                        ESP.restart();
-                    }
-#endif
                 } else if(menu4Selected == SETDRIVETYPE) {
                     if(Menu4[SETDRIVETYPE].value != originalValue) {
                         pdata_write(2);

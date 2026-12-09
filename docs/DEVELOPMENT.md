@@ -165,54 +165,6 @@ needed value when different (EEPROM, once, then read back; PA4 asks for a drive 
 printed only. `WRITE_SETTINGS = false` refuses instead of writing. The PA55 meaning (input active
 level) is a guess from a garbled manual table.
 
-### RS485 lines swapped (Advanced > RS485 lines, V2 board + TSE only)
-
-Some TSE drive cables have RS485 A and B the other way round: the V2 board has A/+ on the USB-C
-D+ and B/- on D-, the drive end D- = A/+. Swapping A and B inverts the differential signal, so
-with **RS485 lines = Swapped** UART1 inverts RX and TX (Arduino `begin(..., invert = true)`; RTS/DE
-not inverted). Normal = no change at all: the UART is opened exactly as before. Only on boards with
-`BOARD_RS485_SWAP` (V2; compiled out on V1). Applied in `motor_init()` (`modbus_set_lines_swapped`)
-only while the TSE is the selected drive; drive recovery and drive reset use the same bus setting.
-
-What changes with the lines swapped (details at the top of `modbus.cpp`):
-
-- Idle: the receiver relies on the drive's bias. With bias the line idles as mark after the
-  inversion; without (drive off, cable out) the THVD2410 fail-safe level becomes a held break:
-  nothing is received, requests time out as with no drive.
-- Own transmission: DE and RE# are tied, so while sending the receiver output floats to its
-  pull-up, which reads as a low line once inverted: one 0x00 (framing error / break) per request.
-  A Modbus reply never starts with 0x00, so a 0x00 before the first reply byte is dropped (counted
-  as `echoBytes` in `modbus_stats()`). The UART keeps transmitting while its receiver sees that low:
-  the core's RS485 half-duplex mode sets `rs485rxby_tx_en`.
-
-**The setting is the user's.** Confirming Swapped stores it, then runs the link test
-(`drive_link_test_run()` in `drive_recovery.cpp`), every time it is confirmed (so also to test
-again); Swapped stays whatever the outcome. Confirming Normal stores it and restarts, no test.
-
-**Link test** (reads only, motor off):
-1. 1 s quiet line: no byte may arrive (a weak bias on the drive end shows up here).
-2. The drive's probe at every TSE rate (`TSE_BAUDS`, as the recovery: other firmware may have
-   changed PA72): it must answer and identify as the selected drive.
-3. At that rate, 300 reads alternating 2 and 10 words of static settings: all answered, CRC intact,
-   never refused, the same values every time, no stray bytes.
-4. The quiet line again.
-
-Only a perfect run passes. Not found swapped: the same search with normal lines tells whether the
-cable just isn't swapped. Outcomes (`LinkTest` in `drive_recovery.h`): Link OK, Link OK at another
-rate (the screen sends the user to Drive recovery, which then runs swapped), Lines are not swapped,
-No answer, Wrong drive, Link not stable (main cause in words: noise, lost, damaged, changed or
-refused). Each result screen gives what happened, what it means and what to do, and that Swapped is
-saved; serial prints every count, including echo bytes dropped and the slowest reply.
-
-Afterwards: the outcome is stored (pdata flag `rs485Test`). The setting's screen shows "Last link
-test: ...", and the menu shows Swapped in yellow until a test passed. TSE drive recovery says which
-lines it uses while searching and on its result screen, and when it finds nothing it points at the
-other setting. The drive link itself stays strict: the first request without a valid answer drops
-the link and stops the motor.
-
-Untested on a drive: check on the bench that a swapped cable passes (serial: about one echo byte
-per request), and a straight cable gives "Lines are not swapped".
-
 ## Drive reset (Advanced, JMC and TSE)
 
 Puts back the settings this firmware changes on the drive, to their grinder-factory values
