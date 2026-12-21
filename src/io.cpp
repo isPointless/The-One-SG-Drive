@@ -9,6 +9,8 @@
 #include <math.h>
 #include <JC_Button.h>
 #include "io.h"
+#include "pong.h"
+#include "snake.h"
 #include "main.h"
 #include "boards/board.h"
 #include "drive/drive.h"
@@ -25,6 +27,10 @@
 static Button enc_button(PIN_ENC_BTN, 25, false);
 static Button start_button(PIN_BTN, 25, false);
 static QuadEncoder encoder;
+Pong pong;
+Snake snake;
+Game game = Game::Select;
+int gameChoice = 0;
 
 static bool longPress = false;
 
@@ -81,6 +87,16 @@ void do_io() {
     static bool lastIdle = true;          // true = came from IDLE, false = from IDLE_GBW
     static int16_t originalValue = 0;     // value before editing, restored on cancel
     static bool notReleasedYet = false;
+
+    if(display_starting()) {
+        // Consume activity behind the splash, including releases after it ends.
+        enc_button.read();
+        start_button.read();
+        ignoreEncPress = enc_button.isPressed();
+        ignoreStartPress = start_button.isPressed();
+        encoder_change();
+        return;
+    }
 
     if(state == IDLE) {
         ledAction(3);
@@ -176,6 +192,29 @@ void do_io() {
     }
 
     if(state == MENU1) {
+        if(enterMenu && menu1Selected == GAMES) {
+            // Stay in MENU1 with a zero motor command. Consume both releases here.
+            const bool back = START_BUTTON();
+            const bool click = ENC_BUTTON();
+            const int steps = encoder_change();
+            if(back) {
+                if(game == Game::Select) enterMenu = false;
+                game = Game::Select;
+            } else if(game == Game::Select) {
+                if(steps) gameChoice = menuScroll(steps) > 0 ? 1 : 0;
+                if(click) {
+                    game = gameChoice ? Game::Snake : Game::Pong;
+                    snake = Snake{};
+                    pong = Pong{};
+                    if(game == Game::Snake) snake.tick(millis(), 0, true);
+                    else pong.tick(millis(), 0, true);
+                }
+            } else if(game == Game::Snake ? snake.tick(millis(), steps, click) : pong.tick(millis(), steps, click)) {
+                disp_updateRequired = true;
+            }
+            longPress = false;
+            return;
+        }
         if(!enterMenu) {
             const int16_t steps = encoder_change();
             if(steps) menu1Selected = menu_step(1, menu1Selected, menuScroll(steps));
@@ -205,6 +244,7 @@ void do_io() {
                 else if(menu1Selected == ADVANCED) state = MENU4;
                 else if(menu1Selected == EXITMENU) state = lastIdle ? IDLE : IDLE_GBW;
                 else enterMenu = true;
+                if(menu1Selected == GAMES) game = Game::Select;
                 originalValue = Menu1[menu1Selected].value;
             } else {   // confirm
                 enterMenu = false;

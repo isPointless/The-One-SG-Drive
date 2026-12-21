@@ -24,6 +24,7 @@ static const char* const OPT_RECOVERY[] = {"Back", "Start"};
 static const char* const OPT_DRIVE_RESET[] = {"Back", "Reset"};
 static const char* const OPT_DRIVE[] = {"TSE", "JMC", "RT"};   // order = DriveType
 static const char* const OPT_DIRECTION[] = {"Normal", "Reversed"};
+static const char* const OPT_TSE_RAMP[] = {"Soft 150 ms", "Normal 100 ms", "Firm 80 ms", "Strong 65 ms", "Fast 50 ms"};
 static const char* const OPT_ACCEL[] = {"Slowest", "Slower", "Slow", "Normal", "Fast"};   // RT_ACCEL_LEVELS
 #if BOARD_SELFTEST
 static const char* const OPT_ABOUT[] = {"Back", "Re-run self-test"};
@@ -41,6 +42,7 @@ int8_t menu4Selected = RETURN_FROM_ADV;
 bool enterMenu = false;
 bool firstBootFlag = false;
 
+static const char* const OPT_BOOT[] = {"Duerlis", "Classic", "Off"};
 menuEntry Menu1[NUM_MENU1_ITEMS] = {
     // name                 value                     min  max   step  NVS key       unit   options
     {"EXIT MENU",           0,                        0,   0,    0,    "EXITMENU",   "",    nullptr},
@@ -56,6 +58,8 @@ menuEntry Menu1[NUM_MENU1_ITEMS] = {
     {"Manual",              0,                        0,   0,    0,    "MANUAL",     "",    nullptr},
     {"About",               0,                        0,   BOARD_SELFTEST, 1, "ABOUT",   "",    OPT_ABOUT},   // 1 = re-run self-test
     {"Advanced",            0,                        0,   0,    0,    "ADVSETT",    "",    nullptr},
+    {"Startup",             0,                        0,   2,    1,    "BOOTANIM",   "",    OPT_BOOT},
+    {"Games",               0,                        0,   0,    0,    "GAMES",      "",    nullptr},
 };
 
 menuEntry Menu2[NUM_MENU2_ITEMS] = {
@@ -88,6 +92,8 @@ menuEntry Menu4[NUM_MENU4_ITEMS] = {   // Advanced
     {"Motor torque",        default_motor_torque,     1,   300,  1,    "MOTORTORQ",  "%",   nullptr},
     {"Motor ramp",          default_motor_ramp,       0,   12,   1,    "MOTORRMP",   "lvl", nullptr},
     {"Motor acceleration",  default_rt_accel,         1,   RT_ACCEL_LEVELS, 1, "MOTORACCEL", "", OPT_ACCEL},
+    {"Acceleration",        2,                        0,   4,    1,    "TSEACCEL",   "",    OPT_TSE_RAMP},
+    {"Deceleration",        2,                        0,   4,    1,    "TSEDECEL",   "",    OPT_TSE_RAMP},
     {"Motor direction",     default_motor_direction,  0,   1,    1,    "MOTORDIR",   "",    OPT_DIRECTION},
     {"Drive type",          default_drive_type,       0,   DRIVE_TYPE_COUNT - 1, 1, "DRIVETYPE", "", OPT_DRIVE},
     {"Drive recovery",      0,                        0,   1,    1,    "DRVRECOVER", "",    OPT_RECOVERY},
@@ -132,7 +138,9 @@ int menu_size(int menuNum) {
 }
 
 bool menu_item_visible(int menuNum, int idx) {
+    if(menuNum == 1 && idx == STARTUP_ANIM) return BOARD_BOOT_ANIMATION;
     if(menuNum == 4 && idx == SETMOTORRAMP) return drive().supportsRamp;
+    if(menuNum == 4 && (idx == SETTSEACCEL || idx == SETDECEL)) return drive_type() == DRIVE_TSE;
     if(menuNum == 4 && idx == SETMOTORACCEL) return drive().supportsAccel;
     if(menuNum == 4 && idx == DRIVE_RECOVERY) return drive_recovery_supported(drive_type());
     if(menuNum == 4 && idx == DRIVE_RESET) return drive_reset_supported(drive_type());

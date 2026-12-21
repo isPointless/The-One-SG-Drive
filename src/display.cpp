@@ -17,6 +17,8 @@
 // left edge of the active area; the selected item is the leftmost point, inside a fixed
 // highlight, the others curve away to the right and fade out. Turning rolls the wheel.
 #include "display.h"
+#include "pong.h"
+#include "snake.h"
 #include <lvgl.h>
 #include <stdio.h>
 #include "lcd.h"
@@ -564,7 +566,7 @@ void itemValueText(int menuNum, int idx, char* buf, size_t n, lv_color_t* color)
     const menuEntry& it = menu_by_num(menuNum)[idx];
     buf[0] = 0;
     *color = ACCENT;
-    if(menuNum == 1 && (idx == PURGESETTINGS || idx == GBWSETTINGS || idx == ADVANCED)) { snprintf(buf, n, LV_SYMBOL_RIGHT); *color = LIGHT; return; }
+    if(menuNum == 1 && (idx == PURGESETTINGS || idx == GBWSETTINGS || idx == ADVANCED || idx == GAMES)) { snprintf(buf, n, LV_SYMBOL_RIGHT); *color = LIGHT; return; }
     if(isBackItem(menuNum, idx)) { snprintf(buf, n, LV_SYMBOL_LEFT); *color = LIGHT; return; }
     if(menuNum == 1 && idx == CALIBRATE) {
         const bool ok = pdata_calibration_valid();
@@ -647,7 +649,70 @@ void buildMenu(int menuNum) {
 }
 
 // ---- value screens ----
+constexpr int COURT_X = LCD_WIDTH / 2, COURT_Y = LCD_HEIGHT / 2 - 3;
+
+// Render the whole board with one LVGL object to keep heap use constant.
+void drawBlocks(lv_event_t* e) {
+    const lv_color_t colors[] = {YELLOW, WHITE, ACCENT};
+    lv_draw_rect_dsc_t fill;
+    lv_draw_rect_dsc_init(&fill);
+    fill.radius = 2;
+    for(int i = 0; i < Pong::count; ++i) {
+        if(!(pong.blocks & (1u << i))) continue;
+        lv_coord_t x = COURT_X + Pong::left(i), y = COURT_Y + Pong::top(i);
+        lv_area_t brick = {x, y, lv_coord_t(x + Pong::width - 1), lv_coord_t(y + Pong::height - 1)};
+        fill.bg_color = colors[i / Pong::cols];
+        lv_draw_rect(lv_event_get_draw_ctx(e), &fill, &brick);
+    }
+}
+
+void drawSnake(lv_event_t* e) {
+    lv_area_t bounds;
+    lv_obj_get_coords(lv_event_get_target(e), &bounds);
+    lv_draw_rect_dsc_t fill;
+    lv_draw_rect_dsc_init(&fill);
+    fill.radius = 2;
+    auto cell = [&](int pos, lv_color_t color) {
+        lv_coord_t x = bounds.x1 + 1 + pos % Snake::cols * 10;
+        lv_coord_t y = bounds.y1 + 1 + pos / Snake::cols * 10;
+        lv_area_t tile = {x, y, lv_coord_t(x + 7), lv_coord_t(y + 7)};
+        fill.bg_color = color;
+        lv_draw_rect(lv_event_get_draw_ctx(e), &fill, &tile);
+    };
+    for(int i = 0; i < snake.length; ++i) cell(snake.body[i], i ? ACCENT : WHITE);
+    fill.radius = LV_RADIUS_CIRCLE;
+    if(snake.food >= 0) cell(snake.food, YELLOW);
+}
+
 void buildValue(int menuNum, int idx) {
+    if(menuNum == 1 && idx == GAMES) {
+        if(game == Game::Select) {
+            static const char* const names[] = {"Pong", "Snake"};
+            edgeText(label(FONT_L, WHITE, "Games"), false, 8);
+            segments(56 + UI_DY, 230, 44, 2, names, FONT_M);
+            hint("Press to play    START to exit");
+            return;
+        }
+        w.header = label(FONT_M, WHITE);
+        lv_obj_align(w.header, LV_ALIGN_TOP_MID, 0, 7);
+        w.info1 = label(FONT_XS, LIGHT);
+        lv_obj_align(w.info1, LV_ALIGN_BOTTOM_MID, 0, -8);
+        if(game == Game::Snake) {
+            w.big = box(screen, COURT_X - 110, COURT_Y - 50, 220, 100, DARK);
+            lv_obj_set_style_radius(w.big, 0, 0);
+            lv_obj_add_event_cb(w.big, drawSnake, LV_EVENT_DRAW_MAIN, nullptr);
+            return;
+        }
+        const int left = COURT_X - Pong::halfWidth, top = COURT_Y - Pong::halfHeight;
+        box(screen, left - 2, top - 2, Pong::halfWidth * 2 + 4, 2, GRAY);
+        for(int x : {left - 2, left + 2 * Pong::halfWidth})
+            box(screen, x, top, 2, 2 * Pong::halfHeight, GRAY);
+        w.gauge = box(screen, left, top, 2 * Pong::halfWidth, 32, BLACK);
+        lv_obj_add_event_cb(w.gauge, drawBlocks, LV_EVENT_DRAW_MAIN, nullptr);
+        w.big = box(screen, 0, 0, 6, 6, WHITE);
+        w.side = box(screen, 0, 0, Pong::paddleRadius * 2, 5, ACCENT);
+        return;
+    }
     const menuEntry& item = menu_by_num(menuNum)[idx];
 
     if(menuNum == 1 && idx == CALIBRATE) {
@@ -914,7 +979,7 @@ void build(Screen s, int key) {
             buildMenu(key);
             break;
         case SCR_VALUE:
-            buildValue(key / 100, key % 100);
+            buildValue((key % 1000) / 100, key % 100);
             break;
         default:
             break;
@@ -1074,6 +1139,33 @@ void updateMenu(int menuNum, int selected) {
 }
 
 void updateValue(int menuNum, int idx) {
+    if(menuNum == 1 && idx == GAMES) {
+        if(game == Game::Select) {
+            setSegment(gameChoice);
+            return;
+        }
+        char title[32];
+        if(game == Game::Snake) {
+            snprintf(title, sizeof(title), "%s   %d", snake.length == Snake::capacity ? "YOU WIN" : "SNAKE", snake.length - 3);
+            lv_label_set_text(w.header, title);
+            lv_label_set_text(w.info1, snake.playing ? "Turn to steer    START to exit" : "Click to retry    START to exit");
+            lv_obj_invalidate(w.big);
+            return;
+        }
+        if(!pong.blocks) snprintf(title, sizeof(title), "YOU WIN");
+        else if(!pong.lives) snprintf(title, sizeof(title), "GAME OVER   %u/24", pong.score);
+        else snprintf(title, sizeof(title), "PONG   %u/24    Lives %u", pong.score, pong.lives);
+        if(strcmp(lv_label_get_text(w.header), title)) {
+            lv_label_set_text(w.header, title);
+            lv_obj_invalidate(w.gauge);
+        }
+        const char* hint = pong.playing ? "Turn to move    START to exit" :
+                           pong.lives && pong.blocks ? "Click to serve    START to exit" : "Click to retry    START to exit";
+        if(strcmp(lv_label_get_text(w.info1), hint)) lv_label_set_text(w.info1, hint);
+        lv_obj_set_pos(w.big, COURT_X + pong.x - 3, COURT_Y + pong.y - 3);
+        lv_obj_set_pos(w.side, COURT_X + pong.paddle - Pong::paddleRadius, COURT_Y + Pong::halfHeight);
+        return;
+    }
     const menuEntry& item = menu_by_num(menuNum)[idx];
     if(menuNum == 1 && (idx == CALIBRATE || idx == MANUAL)) return;
 
@@ -1149,18 +1241,65 @@ void bootDone(lv_anim_t*) {
     bootAnim = false;   // setBrightness() takes over (same level: no jump)
 }
 
-void bootAnimStart() {
-    constexpr lv_coord_t HALF = LCD_HEIGHT / 2, SEAM_H = 2;
-    for(int i = 0; i < 2; i++) {
-        const lv_coord_t h = i ? LCD_HEIGHT - HALF : HALF;
-        curtain[i] = box(lv_layer_top(), 0, i ? HALF : 0, LCD_WIDTH, h, BLACK);
-        lv_obj_set_style_radius(curtain[i], 0, 0);
-        seam[i] = box(curtain[i], LCD_WIDTH / 2, i ? 0 : h - SEAM_H, 0, SEAM_H, ACCENT);
-        lv_obj_set_style_radius(seam[i], 0, 0);
-    }
-    bootAnim = true;
-    lcd_backlight(0);
+// Seven pieces of the supplied 364 x 369 DUERLIS emblem. The curved edges
+// are sampled at display resolution. Split the stem into two convex polygons.
+struct LogoPart {
+    uint8_t order, count;
+    lv_point_t points[6];
+};
+constexpr LogoPart logo[] = {
+    {0, 4, {{0,0},{88,0},{88,369},{0,369}}},
+    {0, 3, {{88,0},{157,0},{88,130}}},
+    {1, 5, {{186,0},{219,4},{252,14},{283,32},{119,110}}},
+    {2, 5, {{304,48},{326,75},{344,104},{357,135},{177,99}}},
+    {3, 5, {{362,165},{364,199},{358,234},{345,266},{232,124}}},
+    {4, 5, {{256,183},{329,292},{308,317},{283,337},{256,352}}},
+    {5, 5, {{238,247},{230,362},{201,367},{171,369},{122,369}}},
+    {6, 5, {{100,293},{127,287},{154,283},{182,280},{100,353}}},
+};
+lv_obj_t *splash, *credit;
+constexpr int REVEAL_MS = 1550, TEXT_ONLY_MS = 300, FADE_OUT_MS = 140;
+int32_t elapsedMs;
 
+int revealOpacity() {
+    return min(255, (REVEAL_MS - int(elapsedMs)) * 255 / FADE_OUT_MS);
+}
+
+void drawLogo(lv_event_t* e) {
+    lv_draw_rect_dsc_t fill;
+    lv_draw_rect_dsc_init(&fill);
+    fill.bg_color = WHITE;
+    for(const auto& part : logo) {
+        const int age = elapsedMs - TEXT_ONLY_MS - part.order * 69;
+        if(age <= 0) continue;
+        const int travel = max(0, 180 - age);
+        fill.bg_opa = (180 - travel) * revealOpacity() / 180;
+        lv_point_t points[6];
+        for(int i = 0; i < part.count; ++i) {
+            const auto p = part.points[i];
+            points[i].x = LCD_WIDTH / 2 + (p.x - 182) / 4 + (p.x - 182) * travel / 1800;
+            points[i].y = 16 + p.y / 4 + (p.y - 185) * travel / 1800;
+        }
+        lv_draw_polygon(lv_event_get_draw_ctx(e), &fill, points, part.count);
+    }
+}
+
+void revealCb(void*, int32_t ms) {
+    elapsedMs = ms;
+    lv_obj_set_style_text_opa(credit, revealOpacity(), 0);
+    lv_obj_invalidate(splash);
+}
+
+void revealDone(lv_anim_t*) {
+    lv_obj_del(splash);
+    bootAnim = false;
+}
+
+void bootAnimStart() {
+    if(Menu1[STARTUP_ANIM].value == 2) {
+        fadeCb(nullptr, Menu1[DISP_BRIGHTNESS].value);
+        return;
+    }
     auto run = [](int32_t* var, lv_anim_exec_xcb_t cb, int32_t from, int32_t to, uint16_t ms, uint16_t delay,
                   lv_anim_path_cb_t path, lv_anim_ready_cb_t done) {
         lv_anim_t a;
@@ -1174,6 +1313,31 @@ void bootAnimStart() {
         if(done) lv_anim_set_ready_cb(&a, done);
         lv_anim_start(&a);
     };
+    if(Menu1[STARTUP_ANIM].value == 0) {
+        bootAnim = true;
+        splash = box(lv_layer_top(), 0, 0, LCD_WIDTH, LCD_HEIGHT, BLACK);
+        lv_obj_set_style_radius(splash, 0, 0);
+        lv_obj_add_event_cb(splash, drawLogo, LV_EVENT_DRAW_MAIN, nullptr);
+        credit = lv_label_create(splash);
+        lv_label_set_text(credit, "Duerlis x itsPointless");
+        lv_obj_set_style_text_font(credit, FONT_L, 0);
+        lv_obj_set_style_text_color(credit, WHITE, 0);
+        fadeCb(nullptr, Menu1[DISP_BRIGHTNESS].value);
+        lv_obj_align(credit, LV_ALIGN_BOTTOM_MID, 0, -22);
+        run(&elapsedMs, revealCb, 0, REVEAL_MS, REVEAL_MS, 0, lv_anim_path_linear, revealDone);
+        return;
+    }
+    constexpr lv_coord_t HALF = LCD_HEIGHT / 2, SEAM_H = 2;
+    for(int i = 0; i < 2; i++) {
+        const lv_coord_t h = i ? LCD_HEIGHT - HALF : HALF;
+        curtain[i] = box(lv_layer_top(), 0, i ? HALF : 0, LCD_WIDTH, h, BLACK);
+        lv_obj_set_style_radius(curtain[i], 0, 0);
+        seam[i] = box(curtain[i], LCD_WIDTH / 2, i ? 0 : h - SEAM_H, 0, SEAM_H, ACCENT);
+        lv_obj_set_style_radius(seam[i], 0, 0);
+    }
+    bootAnim = true;
+    lcd_backlight(0);
+
     run(&bootVarSeam, seamCb, 0, LCD_WIDTH, SEAM_MS, 0, lv_anim_path_ease_out, nullptr);
     run(&bootVarOpen, openCb, 0, HALF + 2, OPEN_MS, OPEN_DELAY_MS, lv_anim_path_ease_in_out, bootDone);
     run(&bootVarFade, fadeCb, 0, Menu1[DISP_BRIGHTNESS].value, FADE_MS, 0, lv_anim_path_linear, nullptr);
@@ -1221,6 +1385,7 @@ void refresh() {
     if(menuNum) {
         want = enterMenu ? SCR_VALUE : SCR_MENU;
         key = enterMenu ? menuNum * 100 + selected : menuNum;
+        if(enterMenu && menuNum == 1 && selected == GAMES) key += 1000 * int(game);
         if(enterMenu && menuNum == 4 && (selected == DRIVE_RECOVERY || selected == DRIVE_RESET) &&
            commStatus == COMM_CONNECTED) key += 10000;
     }
@@ -1293,11 +1458,19 @@ void display_init() {
 
     refresh();
 #if BOARD_BOOT_ANIMATION
-    bootAnimStart();        // panels cover the screen, backlight off
+    bootAnimStart();
     lv_refr_now(nullptr);   // first frame drawn before the backlight fades in
 #else
     lv_refr_now(nullptr);   // backlight is on from power-up (pulled up): show the screen right away
     setBrightness();
+#endif
+}
+
+bool display_starting() {
+#if BOARD_BOOT_ANIMATION
+    return bootAnim;
+#else
+    return false;
 #endif
 }
 

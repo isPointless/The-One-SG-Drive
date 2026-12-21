@@ -127,12 +127,22 @@ bool identified = false;   // it is our drive: stop writes are allowed when the 
 bool monitorValid = false;
 bool alarmValid = false;
 bool reversing = false;
+// A zero command is still a closed-loop speed command until PA53 is released.
+// Bound the hold even if a healthy link keeps reporting nonzero speed.
+constexpr uint32_t BRAKE_LIMIT_MS = 1500;
+bool braking = false;
+uint32_t brakeStart = 0;
 uint8_t pollStep = 0;
 uint8_t zeroEnableSeen = 0;   // enabled at 0 rpm: the polls that confirmed it (ALL_POLLS = all)
 uint16_t driveAlarm = 0;
 uint16_t speedLimit = 0;      // PA23 as read at connect (read-back reference)
 ParamCheck settings;          // settings check at this connect
 // What the drive has (as acknowledged / read; -1 = unknown)
+// PA40 and PA41 use the same linear ramp scale in ms per 1000 rpm.
+constexpr int16_t RAMP_MS[] = {150, 100, 80, 65, 50};
+int16_t cachedAccel = 0, cachedDecel = 0;
+uint16_t pendingRampReg = 0;   // one acknowledged RAM write awaiting read-back
+int16_t pendingRampMs = 0;
 int16_t cachedSpeed = 0;
 int16_t cachedEnable = 0;     // PA53
 int16_t cachedSon = 0;        // P3-15
@@ -145,11 +155,14 @@ void reset() {
     monitorValid = false;
     alarmValid = false;
     reversing = false;
+    braking = false;
     pollStep = 0;
     zeroEnableSeen = 0;
     driveAlarm = 0;
     speedLimit = 0;
     settings = ParamCheck();
+    cachedAccel = cachedDecel = 0;
+    pendingRampReg = 0;
     cachedSpeed = 0;
     cachedEnable = 0;
     cachedSon = 0;
@@ -203,7 +216,12 @@ Request setupRequest(uint8_t step) {
 Step setupReply(uint8_t step, const Request&, Reply r) {
     if(r != Reply::OK) return Step::fail(LINK_LOST);
     if(step >= S_PARAMS) {
-        if((step - S_PARAMS) % 2 == 0 && PARAMS[(step - S_PARAMS) / 2].reg == R::SPEED_LIMIT) speedLimit = lastRead[0];
+        if((step - S_PARAMS) % 2 == 0) {
+            const auto reg = PARAMS[(step - S_PARAMS) / 2].reg;
+            if(reg == R::SPEED_LIMIT) speedLimit = lastRead[0];
+            if(reg == R::ACCEL) cachedAccel = lastRead[0];
+            if(reg == R::DECEL) cachedDecel = lastRead[0];
+        }
         return drive_param_reply("TSE", PARAMS, PARAM_COUNT, S_PARAMS, step, r, WRITE_SETTINGS, settings, Step::done());
     }
     switch(step) {
@@ -261,16 +279,27 @@ enum PollBit : uint8_t {
 };
 constexpr uint8_t ALL_POLLS = 127;
 
-// Run: enable at 0 rpm, a full read-back of that, then the speed. Stop: speed 0, enable off. A
-// reversal goes through standstill with the enable off. All of it in RAM.
+// Run: enable at 0 rpm, a full read-back of that, then the speed. Stop: hold 0 until a
+// fresh standstill sample, then disable. Reversals also cycle enable. RAM only.
 Request nextWrite(int16_t rpm) {
     const int16_t target = constrain(rpm, -MAX_RPM, MAX_RPM);
     if((cachedSpeed < 0 && target > 0) || (cachedSpeed > 0 && target < 0)) reversing = true;
-    if(target == 0 || reversing) {
+    if(target == 0 || reversing || braking) {
         if(cachedSpeed != 0) return wr(RAM + R::SPEED, 0);
+        if(braking && mayRun() && (!(zeroEnableSeen & P_MONITOR) || !still()) &&
+           uint32_t(millis() - brakeStart) < BRAKE_LIMIT_MS) return NO_REQUEST;
+        braking = false;
         if(cachedEnable != 0) return wr(RAM + R::ENABLE, 0);
         if(target == 0 || !still()) return NO_REQUEST;   // reversing: wait for standstill
         reversing = false;
+    }
+    // Apply the saved setting only on a start, never during a stop or menu preview.
+    if(cachedEnable == 0) {
+        if(pendingRampReg || !still()) return NO_REQUEST;
+        const int16_t accel = RAMP_MS[Menu4[SETTSEACCEL].value];
+        const int16_t decel = RAMP_MS[Menu4[SETDECEL].value];
+        if(cachedAccel != accel) return wr(RAM + R::ACCEL, accel);
+        if(cachedDecel != decel) return wr(RAM + R::DECEL, decel);
     }
     const int16_t ccw = constrain(drive_torque_limit(1), 0, 300);
     const int16_t cw = constrain(drive_torque_limit(-1), -300, 0);
@@ -289,7 +318,20 @@ void written(const Request& q, Reply r) {
         return;
     }
     switch(q.reg) {
-        case RAM + R::SPEED: cachedSpeed = q.v1; break;
+        case RAM + R::ACCEL:
+        case RAM + R::DECEL:
+            pendingRampReg = q.reg - RAM;
+            pendingRampMs = q.v1;
+            break;
+        case RAM + R::SPEED:
+            cachedSpeed = q.v1;
+            if(cachedSpeed == 0 && cachedEnable == 1 && mayRun()) {
+                braking = true;
+                brakeStart = millis();
+                zeroEnableSeen = 0;   // discard the standstill sample from before spin-up
+                pollStep = 0;         // monitor, then alarm
+            }
+            break;
         case RAM + R::ENABLE: cachedEnable = q.v1; zeroEnableSeen = 0; break;
         case RAM + R::TORQUE_CCW: cachedCcw = q.v1; break;
         case RAM + R::TORQUE_CW: cachedCw = q.v1; break;
@@ -300,6 +342,7 @@ void written(const Request& q, Reply r) {
 
 // Telemetry every other poll; alarm and the full state read-back in between
 Request nextPoll() {
+    if(pendingRampReg) return rd(pendingRampReg);   // RAM aliases are write-only
     static const Request POLLS[] = {
         rd(R::MONITOR, MONITOR_COUNT), rd(R::ALARM),
         rd(R::MONITOR, MONITOR_COUNT), rd(R::SPEED_SOURCE, 4),
@@ -317,6 +360,13 @@ uint8_t polled(const Request& q, Reply r) {
     if(r != Reply::OK) return 0;   // strict: the engine drops the link
     uint8_t seen = 0;
     switch(q.reg) {
+        case R::ACCEL:
+        case R::DECEL:
+            if(q.reg != pendingRampReg || lastRead[0] != pendingRampMs) return 10;
+            if(q.reg == R::ACCEL) cachedAccel = pendingRampMs;
+            else cachedDecel = pendingRampMs;
+            pendingRampReg = 0;
+            break;
         case R::ALARM: {
             const uint16_t previousAlarm = driveAlarm;
             driveAlarm = lastRead[0];
@@ -381,6 +431,7 @@ uint8_t polled(const Request& q, Reply r) {
 // Stop: zero speed, enable off (RAM, always). SON / SP1 only if they are known to be wrong (EEPROM).
 // All are tried even if one fails.
 bool stopWrites() {
+    braking = false;   // blocking shutdown and link loss bypass the normal ramp
     const bool speedStopped = writeConfirm(RAM + R::SPEED, 0);
     const bool disabled = writeConfirm(RAM + R::ENABLE, 0);
     const bool sonOff = cachedSon == 0 || writeConfirm(R::SON, 0);
@@ -414,7 +465,7 @@ const DriveBackend DRIVE_BACKEND_TSE = {
     MAX_RPM,
     1,      // torque limit in %
     100,    // live torque in % of rated torque (0x1007 "motor torque"; scaling not verified on the KFM)
-    false,  // ramp: set PA40/41 on the drive itself
+    false,  // TSE uses independent acceleration and deceleration settings
     false,
     -1,     // as the original controller: forward grinding is a negative speed
     120,    // GbW start: SG64, 64 mm burrs: ~0.12 g/rev (guess, learned from the first shots)
