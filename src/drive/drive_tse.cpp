@@ -138,10 +138,11 @@ uint16_t driveAlarm = 0;
 uint16_t speedLimit = 0;      // PA23 as read at connect (read-back reference)
 ParamCheck settings;          // settings check at this connect
 // What the drive has (as acknowledged / read; -1 = unknown)
-// PA41: linear speed ramp in ms per 1000 rpm (manual section 7).
-constexpr int16_t DECEL_MS[] = {150, 100, 80, 65, 50};
-int16_t cachedDecel = 0;
-int16_t pendingDecel = 0;    // acknowledged RAM write awaiting read-back
+// PA40 and PA41 use the same linear ramp scale in ms per 1000 rpm.
+constexpr int16_t RAMP_MS[] = {150, 100, 80, 65, 50};
+int16_t cachedAccel = 0, cachedDecel = 0;
+uint16_t pendingRampReg = 0;   // one acknowledged RAM write awaiting read-back
+int16_t pendingRampMs = 0;
 int16_t cachedSpeed = 0;
 int16_t cachedEnable = 0;     // PA53
 int16_t cachedSon = 0;        // P3-15
@@ -160,7 +161,8 @@ void reset() {
     driveAlarm = 0;
     speedLimit = 0;
     settings = ParamCheck();
-    cachedDecel = pendingDecel = 0;
+    cachedAccel = cachedDecel = 0;
+    pendingRampReg = 0;
     cachedSpeed = 0;
     cachedEnable = 0;
     cachedSon = 0;
@@ -217,6 +219,7 @@ Step setupReply(uint8_t step, const Request&, Reply r) {
         if((step - S_PARAMS) % 2 == 0) {
             const auto reg = PARAMS[(step - S_PARAMS) / 2].reg;
             if(reg == R::SPEED_LIMIT) speedLimit = lastRead[0];
+            if(reg == R::ACCEL) cachedAccel = lastRead[0];
             if(reg == R::DECEL) cachedDecel = lastRead[0];
         }
         return drive_param_reply("TSE", PARAMS, PARAM_COUNT, S_PARAMS, step, r, WRITE_SETTINGS, settings, Step::done());
@@ -292,9 +295,11 @@ Request nextWrite(int16_t rpm) {
     }
     // Apply the saved setting only on a start, never during a stop or menu preview.
     if(cachedEnable == 0) {
-        if(pendingDecel) return NO_REQUEST;
-        const int16_t ms = DECEL_MS[Menu4[SETDECEL].value];
-        if(cachedDecel != ms && still()) return wr(RAM + R::DECEL, ms);
+        if(pendingRampReg || !still()) return NO_REQUEST;
+        const int16_t accel = RAMP_MS[Menu4[SETTSEACCEL].value];
+        const int16_t decel = RAMP_MS[Menu4[SETDECEL].value];
+        if(cachedAccel != accel) return wr(RAM + R::ACCEL, accel);
+        if(cachedDecel != decel) return wr(RAM + R::DECEL, decel);
     }
     const int16_t ccw = constrain(drive_torque_limit(1), 0, 300);
     const int16_t cw = constrain(drive_torque_limit(-1), -300, 0);
@@ -313,7 +318,11 @@ void written(const Request& q, Reply r) {
         return;
     }
     switch(q.reg) {
-        case RAM + R::DECEL: pendingDecel = q.v1; break;
+        case RAM + R::ACCEL:
+        case RAM + R::DECEL:
+            pendingRampReg = q.reg - RAM;
+            pendingRampMs = q.v1;
+            break;
         case RAM + R::SPEED:
             cachedSpeed = q.v1;
             if(cachedSpeed == 0 && cachedEnable == 1 && mayRun()) {
@@ -333,7 +342,7 @@ void written(const Request& q, Reply r) {
 
 // Telemetry every other poll; alarm and the full state read-back in between
 Request nextPoll() {
-    if(pendingDecel) return rd(R::DECEL);   // RAM aliases are write-only
+    if(pendingRampReg) return rd(pendingRampReg);   // RAM aliases are write-only
     static const Request POLLS[] = {
         rd(R::MONITOR, MONITOR_COUNT), rd(R::ALARM),
         rd(R::MONITOR, MONITOR_COUNT), rd(R::SPEED_SOURCE, 4),
@@ -351,10 +360,12 @@ uint8_t polled(const Request& q, Reply r) {
     if(r != Reply::OK) return 0;   // strict: the engine drops the link
     uint8_t seen = 0;
     switch(q.reg) {
+        case R::ACCEL:
         case R::DECEL:
-            if(lastRead[0] != pendingDecel) return 10;
-            cachedDecel = pendingDecel;
-            pendingDecel = 0;
+            if(q.reg != pendingRampReg || lastRead[0] != pendingRampMs) return 10;
+            if(q.reg == R::ACCEL) cachedAccel = pendingRampMs;
+            else cachedDecel = pendingRampMs;
+            pendingRampReg = 0;
             break;
         case R::ALARM: {
             const uint16_t previousAlarm = driveAlarm;
@@ -454,7 +465,7 @@ const DriveBackend DRIVE_BACKEND_TSE = {
     MAX_RPM,
     1,      // torque limit in %
     100,    // live torque in % of rated torque (0x1007 "motor torque"; scaling not verified on the KFM)
-    false,  // acceleration remains drive-specific. TSE deceleration has its own setting
+    false,  // TSE uses independent acceleration and deceleration settings
     false,
     -1,     // as the original controller: forward grinding is a negative speed
     120,    // GbW start: SG64, 64 mm burrs: ~0.12 g/rev (guess, learned from the first shots)

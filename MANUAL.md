@@ -184,7 +184,7 @@ to cancel. START in the list goes back.
 | Manual | Shows a QR code to this manual | |
 | About | Board, firmware version, settings version, self-test result. *Re-run self-test* tests the board | |
 | Advanced › | Motor and drive settings, see below | |
-| Startup | V2 only. Choose the 1.55 s Duerlis logo, Classic opening panels or Off. Press the encoder to save. Applies at power-up and wake | Duerlis |
+| Startup | V2 only. Choose the 1.55 s Duerlis x itsPointless intro (text first, then the D), Classic opening panels or Off. Press the encoder to save. Applies at power-up and wake | Duerlis |
 | Games | Turn to choose Pong or Snake and click to play. In Pong, clear 24 blocks with three lives. Aim with the paddle edges and click to serve after a miss. In Snake, turn to steer left or right. Click to retry. START returns to the game list, then to the menu | |
 
 ### Purge settings
@@ -231,6 +231,7 @@ A drive alarm, lost link or blocking shutdown bypasses this wait.
 | Min RPM | Lowest speed you can set | 100 rpm |
 | Motor torque | Torque limit of the motor, in % | 100 % |
 | Motor ramp | *JMC only:* drive stiffness, 0-12. Higher holds the speed tighter but can be louder. The drive needs a restart afterwards | 1 |
+| Acceleration | *TSE only:* ramp time from zero to 1000 rpm. Same levels as Deceleration, saved independently. A shorter time requests faster spin-up. Applies on the next start | Firm 80 ms |
 | Deceleration | *TSE only:* ramp time from 1000 rpm to zero. Soft 150 ms, Normal 100 ms, Firm 80 ms, Strong 65 ms or Fast 50 ms. Shorter times request stronger braking. Actual stopping time depends on speed, load and torque limits. Applies on the next start | Firm 80 ms |
 | Motor acceleration | *RT only:* how fast the motor speeds up and stops. Normal = the drive's own setting; each step slower doubles the time, Fast halves it | Normal |
 | Motor direction | Normal / Reversed burr direction | Normal |

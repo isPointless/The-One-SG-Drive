@@ -1258,17 +1258,22 @@ constexpr LogoPart logo[] = {
     {6, 5, {{100,293},{127,287},{154,283},{182,280},{100,353}}},
 };
 lv_obj_t *splash, *credit;
+constexpr int REVEAL_MS = 1550, TEXT_ONLY_MS = 300, FADE_OUT_MS = 140;
 int32_t elapsedMs;
+
+int revealOpacity() {
+    return min(255, (REVEAL_MS - int(elapsedMs)) * 255 / FADE_OUT_MS);
+}
 
 void drawLogo(lv_event_t* e) {
     lv_draw_rect_dsc_t fill;
     lv_draw_rect_dsc_init(&fill);
     fill.bg_color = WHITE;
     for(const auto& part : logo) {
-        const int age = elapsedMs - part.order * 62;
+        const int age = elapsedMs - TEXT_ONLY_MS - part.order * 69;
         if(age <= 0) continue;
         const int travel = max(0, 180 - age);
-        fill.bg_opa = (180 - travel) * min(255, (1400 - int(elapsedMs)) * 2) / 180;
+        fill.bg_opa = (180 - travel) * revealOpacity() / 180;
         lv_point_t points[6];
         for(int i = 0; i < part.count; ++i) {
             const auto p = part.points[i];
@@ -1281,9 +1286,7 @@ void drawLogo(lv_event_t* e) {
 
 void revealCb(void*, int32_t ms) {
     elapsedMs = ms;
-    const int progress = constrain(int(ms) - 490, 0, 200);
-    lv_obj_align(credit, LV_ALIGN_BOTTOM_MID, 0, -22 + (200 - progress) / 20);
-    lv_obj_set_style_text_opa(credit, min(progress * 255 / 200, (1400 - int(ms)) * 2), 0);
+    lv_obj_set_style_text_opa(credit, revealOpacity(), 0);
     lv_obj_invalidate(splash);
 }
 
@@ -1316,11 +1319,12 @@ void bootAnimStart() {
         lv_obj_set_style_radius(splash, 0, 0);
         lv_obj_add_event_cb(splash, drawLogo, LV_EVENT_DRAW_MAIN, nullptr);
         credit = lv_label_create(splash);
-        lv_label_set_text(credit, "Duerlis x itspointless");
+        lv_label_set_text(credit, "Duerlis x itsPointless");
         lv_obj_set_style_text_font(credit, FONT_L, 0);
         lv_obj_set_style_text_color(credit, WHITE, 0);
         fadeCb(nullptr, Menu1[DISP_BRIGHTNESS].value);
-        run(&elapsedMs, revealCb, 0, 1400, 1550, 0, lv_anim_path_linear, revealDone);
+        lv_obj_align(credit, LV_ALIGN_BOTTOM_MID, 0, -22);
+        run(&elapsedMs, revealCb, 0, REVEAL_MS, REVEAL_MS, 0, lv_anim_path_linear, revealDone);
         return;
     }
     constexpr lv_coord_t HALF = LCD_HEIGHT / 2, SEAM_H = 2;

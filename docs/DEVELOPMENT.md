@@ -147,10 +147,10 @@ always EEPROM.
 
 Control, all in RAM: enable = PA53 "servo forced enable" (0x00B5), speed = PA25 (0x0099). P3-16 = 2
 forces SP1, which selects internal speed 2 (PA25); PA24 (internal speed 1, -1000) is never selected
-or written. After a power-off both are 0 again, so the drive always powers up unarmed. Start:
-enable at 0 rpm, a full read-back, then the speed. Before enable, the controller compares PA41 with Advanced > Deceleration.
-It writes changes to RAM (0x00A9) and verifies at 0x0029 before allowing enable.
-PA40 is unchanged. Stop: command zero speed, then disable after fresh standstill
+or written. After a power-off both are 0 again, so the drive always powers up unarmed. Before enabling at standstill, the
+controller compares PA40 and PA41 with the independent Acceleration and Deceleration settings.
+It writes each changed value to RAM (0x00A8 or 0x00A9) and verifies it at 0x0028 or 0x0029.
+It then enables at 0 rpm, performs a full read-back and commands speed. Stop: command zero speed, then disable after fresh standstill
 feedback or the 1500 ms timeout. Reversing passes
 through standstill with the enable off. Normal grinding is a negative speed. Normal operation
 writes nothing to EEPROM.
