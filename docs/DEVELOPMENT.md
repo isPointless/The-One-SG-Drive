@@ -235,7 +235,7 @@ and environment), so it changes with every code change without touching the sett
 
 The scales are handled by the [ESP32-BLEScale](https://github.com/isPointless/ESP32Arduino-BLEScale)
 library (Acaia, Bookoo, Felicita, Decent, Skale, Timemore, Varia and more), which PlatformIO
-downloads from GitHub (`lib_deps` in `platformio.ini`, pinned to a release tag so a build always
+downloads from GitHub (`lib_deps` in `platformio.ini`, pinned to a fixed commit so a build always
 uses the same version). It runs on the stock NimBLE-Arduino >= 2.5.0. BLE only starts the first
 time GbW mode is used.
 
