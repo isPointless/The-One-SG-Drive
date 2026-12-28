@@ -21,6 +21,8 @@ enum Menu1Items {
     MANUAL,           // QR code to the manual
     ABOUT,            // PCB, build ID, self-test result; option 1 = re-run the self-test
     ADVANCED,
+    STARTUP_ANIM,
+    GAMES,
     NUM_MENU1_ITEMS
 };
 
@@ -56,6 +58,8 @@ enum Menu4Items {     // Advanced
     SETMOTORTORQUE,
     SETMOTORRAMP,     // only shown for drives that support it (JMC)
     SETMOTORACCEL,    // spin-up / stop ramp, 1..5 (4 = drive stock), only shown for drives that support it (RT)
+    SETTSEACCEL,      // TSE PA40, milliseconds per 1000 rpm
+    SETDECEL,         // TSE PA41, milliseconds per 1000 rpm
     SETMOTORDIR,      // 0 = normal, 1 = reversed (sign of every speed command, not a drive register)
     SETDRIVETYPE,
     DRIVE_RECOVERY,   // action: find a drive other firmware set to another baud rate (JMC, TSE only)

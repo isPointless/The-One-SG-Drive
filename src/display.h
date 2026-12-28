@@ -5,6 +5,7 @@ extern bool dimmed;                        // display dimmed after DIM_AFTER_MIN
 extern volatile bool disp_updateRequired;  // something changed: refresh the values
 
 void display_init();
+bool display_starting();
 void update_display();   // call every loop
 void display_off();
 

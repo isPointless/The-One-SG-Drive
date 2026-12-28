@@ -134,7 +134,7 @@ a live log and commands (`h` = help, `v` = frame log), and its START LED shows t
 
 ## TSE drive (TSE-B-D-100-KFM, as it ships)
 
-The firmware drives the TSE as the drive ships and changes none of its parameters. Measured on a
+The firmware checks the TSE setup on connection. Measured on a
 KFM drive (bench sessions Oct 2026, original controller capture):
 
 - PA71 = 1, PA72 = 96 (9600), PA73 = 0 (8N2); PA1/PA2 = 6 / 0x1F5C, PA62 = 4
@@ -147,8 +147,11 @@ always EEPROM.
 
 Control, all in RAM: enable = PA53 "servo forced enable" (0x00B5), speed = PA25 (0x0099). P3-16 = 2
 forces SP1, which selects internal speed 2 (PA25); PA24 (internal speed 1, -1000) is never selected
-or written. After a power-off both are 0 again, so the drive always powers up unarmed. Start:
-enable at 0 rpm, a full read-back, then the speed. Stop: speed 0, enable off. Reversing passes
+or written. After a power-off both are 0 again, so the drive always powers up unarmed. Before enabling at standstill, the
+controller compares PA40 and PA41 with the independent Acceleration and Deceleration settings.
+It writes each changed value to RAM (0x00A8 or 0x00A9) and verifies it at 0x0028 or 0x0029.
+It then enables at 0 rpm, performs a full read-back and commands speed. Stop: command zero speed, then disable after fresh standstill
+feedback or the 1500 ms timeout. Reversing passes
 through standstill with the enable off. Normal grinding is a negative speed. Normal operation
 writes nothing to EEPROM.
 

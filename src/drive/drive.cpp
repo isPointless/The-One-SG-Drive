@@ -310,7 +310,9 @@ bool do_comm() {
             return false;
 
         case RUN: {
-            const bool running = rpm != 0 || drive_running_state();
+            // TSE stays enabled during deceleration and needs fresh speed feedback.
+            const bool running = rpm != 0 || drive_running_state() ||
+                                 (active == &DRIVE_BACKEND_TSE && currentStatus == MOTOR_ENABLED);
             // Telemetry first when it has waited too long (a drive that must be watched while running)
             if(rpm != 0 && d.maxPollGapMs && now - lastPollAt >= d.maxPollGapMs) {
                 if(send(d.nextPoll(), POLL)) lastPollAt = now;
